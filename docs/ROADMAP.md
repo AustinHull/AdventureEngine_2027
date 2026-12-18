@@ -13,14 +13,19 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Editor shell: docking, Viewport panel showing the offscreen target, Inspector, Console, Stats, Content Browser with import, Play/Pause/Stop
 - [ ] **Your exercise:** run under RenderDoc and step through one frame
 
-## 2. Meshes, textures, camera
+## 2. Meshes, textures, camera (in progress)
 
-- [ ] GPU buffers through VMA: vertex/index buffers uploaded with a staging buffer
-- [ ] Depth buffer
-- [ ] Descriptor sets (then bindless with descriptor indexing)
-- [ ] Texture loading (`stb_image`, then KTX2), samplers, mipmaps
-- [ ] A fly camera with GLM; uniform buffer per frame
-- [ ] Shader hot-reload (watch `shaders/`, rebuild pipelines)
+- [x] GPU buffers through VMA: vertex/index buffers uploaded with a staging buffer
+- [x] Depth buffer
+- [x] Descriptor sets: per-frame scene UBO (set 0), per-material texture (set 1)
+- [ ] Bindless textures with descriptor indexing
+- [x] Texture loading with `stb_image`, sRGB, samplers with anisotropy, blit-generated mipmaps
+- [ ] KTX2 textures (pre-built mips, GPU compression)
+- [x] A fly camera with GLM; uniform buffer per frame
+- [x] Shader hot-reload: save a file in `shaders/` while the editor runs
+- [x] Editor: select objects, edit transform/tint/texture in the Inspector, apply textures from the Content Browser, fly the viewport camera
+- [x] Play mode snapshots the scene; Stop restores it
+- [ ] Per-frame deletion queue (replace the `vkDeviceWaitIdle` calls on resize and reload)
 
 ## 3. Engine structure
 

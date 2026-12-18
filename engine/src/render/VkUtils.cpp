@@ -55,7 +55,20 @@ VkImageSubresourceRange colorSubresourceRange() {
     };
 }
 
+VkImageSubresourceRange depthSubresourceRange() {
+    VkImageSubresourceRange range = colorSubresourceRange();
+    range.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    return range;
+}
+
 void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout) {
+    const bool depth = newLayout == VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL ||
+                       newLayout == VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+    transitionImage(cmd, image, oldLayout, newLayout, depth ? depthSubresourceRange() : colorSubresourceRange());
+}
+
+void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
+                     const VkImageSubresourceRange& range) {
     VkImageMemoryBarrier2 barrier{
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
         .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -67,7 +80,7 @@ void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = image,
-        .subresourceRange = colorSubresourceRange(),
+        .subresourceRange = range,
     };
 
     VkDependencyInfo dep{
@@ -112,6 +125,14 @@ VkShaderModule loadShaderModule(VkDevice device, const std::filesystem::path& pa
     std::vector<uint32_t> code(size / sizeof(uint32_t));
     file.seekg(0);
     file.read(reinterpret_cast<char*>(code.data()), static_cast<std::streamsize>(size));
+
+    // Reject truncated or non-SPIR-V files before they reach the driver
+    // (matters for hot-reload, where a file can be read mid-write).
+    constexpr uint32_t kSpirvMagic = 0x07230203;
+    if (size < 20 || size % sizeof(uint32_t) != 0 || !file || code[0] != kSpirvMagic) {
+        log::error("'{}' is not a valid SPIR-V file", path.string());
+        return VK_NULL_HANDLE;
+    }
 
     VkShaderModuleCreateInfo info{
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,

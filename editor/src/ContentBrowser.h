@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -26,6 +27,9 @@ public:
     void openImportDialog(SDL_Window* window);
 
     void draw(bool* open, SDL_Window* window);
+
+    // Called when a file (not a folder) is double-clicked.
+    std::function<void(const std::filesystem::path&)> onOpenFile;
 
 private:
     void refresh();

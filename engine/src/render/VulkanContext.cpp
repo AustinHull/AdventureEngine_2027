@@ -93,8 +93,12 @@ bool VulkanContext::init(const VulkanContextDesc& desc) {
     features12.bufferDeviceAddress = VK_TRUE;
     features12.descriptorIndexing = VK_TRUE;
 
+    VkPhysicalDeviceFeatures features{};
+    features.samplerAnisotropy = VK_TRUE;  // sharper textures at glancing angles
+
     vkb::PhysicalDeviceSelector selector(vkbInstance);
     selector.set_minimum_version(1, 3)
+        .set_required_features(features)
         .set_required_features_13(features13)
         .set_required_features_12(features12)
         .prefer_gpu_device_type(vkb::PreferredDeviceType::discrete);
@@ -110,6 +114,7 @@ bool VulkanContext::init(const VulkanContextDesc& desc) {
     vkb::PhysicalDevice vkbPhysical = physicalResult.value();
     physicalDevice = vkbPhysical.physical_device;
     deviceName = vkbPhysical.name;
+    properties = vkbPhysical.properties;
 
     // 5. Logical device + queue. One graphics queue (which can also present
     //    and transfer) is enough for now; async compute/transfer queues come later.

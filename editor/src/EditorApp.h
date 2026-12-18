@@ -2,12 +2,15 @@
 
 #include "ContentBrowser.h"
 #include "ImGuiLayer.h"
+#include "ShaderRebuilder.h"
 
 #include <adventure/core/Application.h>
+#include <adventure/render/MeshPass.h>
 #include <adventure/render/RenderTarget.h>
-#include <adventure/render/TrianglePass.h>
+#include <adventure/scene/DemoScene.h>
 
 #include <filesystem>
+#include <vector>
 
 namespace ae::editor {
 
@@ -40,22 +43,31 @@ private:
     void drawStats(const FrameContext& frame);
 
     void resizeViewportIfNeeded();
+    void updateCamera(float dt);
+    void openAsset(const std::filesystem::path& path);
+    void setPlayState(PlayState next);
 
     std::filesystem::path m_projectDir;
     ImGuiLayer m_imgui;
     ContentBrowser m_contentBrowser;
+    ShaderRebuilder m_shaderRebuilder;
 
     // Scene rendered into the Viewport panel.
     RenderTarget m_viewportTarget;
     VkDescriptorSet m_viewportTexture = VK_NULL_HANDLE;
     VkExtent2D m_requestedViewportExtent{1280, 720};
-    TrianglePass m_triangle;
-    TrianglePass::Params m_params;
+    MeshPass m_meshPass;
+    DemoScene m_scene;
+    std::vector<DrawItem> m_drawList;
 
-    // Stand-in for real scene state until the ECS lands (milestone 6).
+    // Play mode works on the live objects; Stop restores this snapshot.
     PlayState m_playState = PlayState::Editing;
-    float m_spinSpeed = 0.8f;  // radians/second while playing
-    float m_editRotation = 0.0f;
+    std::vector<SceneObject> m_editSnapshot;
+    int m_selected = 1;
+
+    // Viewport camera: fly while the right mouse button is held over the viewport.
+    bool m_viewportHovered = false;
+    bool m_cameraLooking = false;
 
     bool m_showHierarchy = true;
     bool m_showInspector = true;

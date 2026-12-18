@@ -1,5 +1,6 @@
 add_library(AdventureEngine STATIC
     src/core/Application.cpp
+    src/core/FileWatcher.cpp
     src/core/Log.cpp
     src/core/Paths.cpp
     src/platform/Window.cpp
@@ -8,7 +9,14 @@ add_library(AdventureEngine STATIC
     src/render/FrameManager.cpp
     src/render/RenderTarget.cpp
     src/render/VkUtils.cpp
-    src/render/TrianglePass.cpp
+    src/render/Buffer.cpp
+    src/render/Texture.cpp
+    src/render/Mesh.cpp
+    src/render/Descriptors.cpp
+    src/render/PipelineBuilder.cpp
+    src/render/MeshPass.cpp
+    src/scene/FlyCamera.cpp
+    src/scene/DemoScene.cpp
     src/render/Screenshot.cpp
     src/render/ThirdPartyImpl.cpp)
 add_library(Adventure::Engine ALIAS AdventureEngine)

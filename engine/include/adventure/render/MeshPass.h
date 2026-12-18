@@ -1,0 +1,86 @@
+#pragma once
+
+#include "adventure/core/FileWatcher.h"
+#include "adventure/render/Buffer.h"
+#include "adventure/render/Descriptors.h"
+#include "adventure/render/FrameManager.h"
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+#include <array>
+#include <span>
+
+namespace ae {
+
+class VulkanContext;
+class RenderTarget;
+class Texture;
+struct GpuMesh;
+
+// Everything about the camera and lighting for one frame.
+struct SceneView {
+    glm::mat4 view{1.0f};
+    glm::mat4 projection{1.0f};
+    glm::vec3 cameraPosition{0.0f};
+    glm::vec3 lightDirection{-0.4f, -1.0f, -0.3f};  // direction the light travels
+    glm::vec3 lightColor{1.0f, 0.96f, 0.9f};
+    float ambient = 0.18f;
+    glm::vec4 clearColor{0.08f, 0.09f, 0.12f, 1.0f};
+};
+
+// One object to draw.
+struct DrawItem {
+    const GpuMesh* mesh = nullptr;
+    VkDescriptorSet material = VK_NULL_HANDLE;  // from MeshPass::createMaterial()
+    glm::mat4 model{1.0f};
+    glm::vec4 tint{1.0f};
+};
+
+// Draws textured, lit meshes with depth testing into a RenderTarget.
+//
+// Resources the shaders see:
+//   set 0, binding 0: SceneUniforms (uniform buffer, one per frame in flight)
+//   set 1, binding 0: the material's texture (combined image sampler)
+//   push constants:   model matrix + tint, per draw
+class MeshPass {
+public:
+    MeshPass() = default;
+    ~MeshPass();
+    MeshPass(const MeshPass&) = delete;
+    MeshPass& operator=(const MeshPass&) = delete;
+
+    bool init(VulkanContext& ctx);
+    void destroy();
+
+    // A material is (for now) just a descriptor set pointing at a texture.
+    VkDescriptorSet createMaterial(const Texture& texture);
+    void freeMaterial(VkDescriptorSet material);
+
+    // Leaves `target` color in COLOR_ATTACHMENT_OPTIMAL.
+    void record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const SceneView& view,
+                std::span<const DrawItem> items);
+
+    // Rebuilds the pipeline if mesh.vert/.frag SPIR-V changed on disk. Keeps the
+    // old pipeline if the new shaders fail. Call outside command recording.
+    void reloadShadersIfChanged();
+
+private:
+    VkPipeline buildPipeline();
+
+    VulkanContext* m_ctx = nullptr;
+    DescriptorAllocator m_descriptors;
+    VkDescriptorSetLayout m_sceneLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_materialLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_layout = VK_NULL_HANDLE;
+    VkPipeline m_pipeline = VK_NULL_HANDLE;
+    VkSampler m_sampler = VK_NULL_HANDLE;
+
+    std::array<GpuBuffer, kFramesInFlight> m_sceneBuffers;
+    std::array<VkDescriptorSet, kFramesInFlight> m_sceneSets{};
+
+    FileWatcher m_shaderWatcher;
+};
+
+}  // namespace ae

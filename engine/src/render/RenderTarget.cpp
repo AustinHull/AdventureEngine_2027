@@ -43,7 +43,25 @@ bool RenderTarget::create(VulkanContext& ctx, VkExtent2D newExtent) {
         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
     AE_VK_CHECK(vkCreateImageView(ctx.device, &viewInfo, nullptr, &view));
+
+    // Depth buffer: same size, only ever used as a depth attachment.
+    VkImageCreateInfo depthInfo = imageInfo;
+    depthInfo.format = kDepthFormat;
+    depthInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    AE_VK_CHECK(vmaCreateImage(ctx.allocator, &depthInfo, &allocInfo, &depthImage, &m_depthAllocation, nullptr));
+
+    VkImageViewCreateInfo depthViewInfo = viewInfo;
+    depthViewInfo.image = depthImage;
+    depthViewInfo.format = kDepthFormat;
+    depthViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    AE_VK_CHECK(vkCreateImageView(ctx.device, &depthViewInfo, nullptr, &depthView));
     return true;
+}
+
+void RenderTarget::prepareDepth(VkCommandBuffer cmd) {
+    // UNDEFINED as the old layout means "we don't need the old contents", which
+    // is right for depth: it's cleared at the start of every frame anyway.
+    vk::transitionImage(cmd, depthImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
 }
 
 void RenderTarget::transition(VkCommandBuffer cmd, VkImageLayout newLayout) {
@@ -60,6 +78,11 @@ void RenderTarget::destroy() {
     }
     vkDestroyImageView(m_ctx->device, view, nullptr);
     vmaDestroyImage(m_ctx->allocator, image, m_allocation);
+    vkDestroyImageView(m_ctx->device, depthView, nullptr);
+    vmaDestroyImage(m_ctx->allocator, depthImage, m_depthAllocation);
+    depthImage = VK_NULL_HANDLE;
+    depthView = VK_NULL_HANDLE;
+    m_depthAllocation = VK_NULL_HANDLE;
     image = VK_NULL_HANDLE;
     view = VK_NULL_HANDLE;
     m_allocation = VK_NULL_HANDLE;
