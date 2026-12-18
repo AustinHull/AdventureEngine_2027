@@ -52,14 +52,34 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | `core/Application` | Lifetime, frame loop, swapchain recreation, headless mode |
 | `core/Log` | Thread-safe log, plus a ring buffer the editor Console reads |
 | `core/Paths` | Locates the executable and its compiled `shaders/` |
+| `core/FileWatcher` | Polls files for changes (shader hot-reload) |
 | `platform/Window` | SDL3 window, Vulkan surface creation, instance extensions |
 | `render/VulkanContext` | Instance, validation messenger, GPU selection, device, queue, VMA, `immediateSubmit()` |
 | `render/Swapchain` | Swapchain plus per-image present semaphores; recreation |
 | `render/FrameManager` | Per-frame command pools, buffers, fences and semaphores |
-| `render/RenderTarget` | Offscreen color image that tracks its own layout |
-| `render/TrianglePass` | Milestone-1 pipeline (dynamic rendering, push constants) |
+| `render/RenderTarget` | Offscreen color image (tracks its own layout) plus a D32 depth buffer |
+| `render/Buffer` | VMA-backed buffers; `createDeviceBuffer()` uploads through a staging buffer |
+| `render/Texture` | stb_image loading, staged upload, blit-generated mipmaps; samplers |
+| `render/Mesh` | `Vertex` format, cube/plane generators, `GpuMesh` upload |
+| `render/Descriptors` | Set layout builder, descriptor pool, write helpers |
+| `render/PipelineBuilder` | Graphics pipeline creation with sensible defaults |
+| `render/MeshPass` | Lit, textured, depth-tested meshes; per-frame UBO; shader hot-reload |
+| `scene/FlyCamera` | First-person camera; Vulkan-correct projection |
+| `scene/DemoScene` | Hand-built scene shared by runtime and editor (stand-in for the ECS) |
 | `render/Screenshot` | GPU-to-CPU readback, written as PNG |
 | `render/VkUtils` | `AE_VK_CHECK`, image barriers, blits, shader loading |
+
+## Drawing a mesh
+
+`MeshPass` uses three ways of getting data to shaders, each suited to how often it changes:
+
+| Data | Mechanism | Changes |
+|---|---|---|
+| View-projection, camera position, light | Uniform buffer in **set 0** (one per frame in flight) | Once per frame |
+| Albedo texture + sampler | Descriptor **set 1** (one per material) | Per material |
+| Model matrix, tint | **Push constants** | Per draw |
+
+Shaders live in `shaders/` and compile to `bin/shaders/*.spv` at build time. `MeshPass` watches those `.spv` files and rebuilds its pipeline when they change, keeping the old one if the new shaders fail. The editor also watches the GLSL sources and reruns the `ae_shaders` build target when you save, so editing a shader updates the viewport in about a second.
 
 ## Key choices
 

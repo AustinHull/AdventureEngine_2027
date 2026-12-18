@@ -9,7 +9,9 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestone 1 of 11.** The Vulkan renderer draws into an offscreen target. The runtime presents that target to a window. The editor shows it in a resizable Viewport panel, alongside a Scene Hierarchy, Inspector, Content Browser, Console and Stats, with Play/Pause/Stop. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: milestone 2 of 11, in progress.** The renderer draws lit, textured, depth-tested meshes (vertex/index buffers, mipmapped sRGB textures, descriptor sets) into an offscreen target. The runtime presents it; the editor shows it in a Viewport you can fly through, with a Scene Hierarchy, an Inspector for transforms, tint and textures, a Content Browser, a Console, Stats, Play/Pause/Stop, and shader hot-reload. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+**Controls (editor Viewport and runtime):** hold the right mouse button to look; WASD to move, Q/E down/up, Shift to go faster.
 
 ![AdventureEditor: Viewport, Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
 

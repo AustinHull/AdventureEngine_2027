@@ -28,7 +28,7 @@ Imperative mood, short summary line, then details if needed:
 Add depth buffer to RenderTarget
 
 Allocates a D32_SFLOAT image alongside the color target and
-transitions it in TrianglePass::record.
+transitions it in MeshPass::record.
 ```
 
 ## License

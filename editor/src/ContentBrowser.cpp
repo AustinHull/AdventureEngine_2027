@@ -137,9 +137,16 @@ void ContentBrowser::draw(bool* open, SDL_Window* window) {
     for (const auto& entry : m_entries) {
         const std::string label = std::string(iconFor(entry)) + "  " + entry.path().filename().string();
         if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
-            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && entry.is_directory()) {
-            m_current = entry.path();
-            m_dirty = true;
+            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (entry.is_directory()) {
+                m_current = entry.path();
+                m_dirty = true;
+            } else if (onOpenFile) {
+                onOpenFile(entry.path());
+            }
+        }
+        if (ImGui::IsItemHovered() && !entry.is_directory()) {
+            ImGui::SetTooltip("Double-click to open%s", iconFor(entry)[1] == 'I' ? " (applies to the selected object)" : "");
         }
     }
 

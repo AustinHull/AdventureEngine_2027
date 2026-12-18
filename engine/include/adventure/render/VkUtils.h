@@ -21,6 +21,7 @@ namespace ae::vk {
 const char* resultString(VkResult result);
 
 VkImageSubresourceRange colorSubresourceRange();
+VkImageSubresourceRange depthSubresourceRange();
 
 // Inserts a pipeline barrier that moves `image` from `oldLayout` to `newLayout`.
 //
@@ -32,6 +33,10 @@ VkImageSubresourceRange colorSubresourceRange();
 // correct but not optimal. A render graph (roadmap milestone 9) will compute
 // tight stage/access masks automatically.
 void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout);
+
+// Same, for an explicit subresource range (specific mip levels, or a depth image).
+void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout oldLayout, VkImageLayout newLayout,
+                     const VkImageSubresourceRange& range);
 
 // Copies (and scales/format-converts) `src` into `dst`. Both must already be in
 // TRANSFER_SRC_OPTIMAL / TRANSFER_DST_OPTIMAL layouts respectively.

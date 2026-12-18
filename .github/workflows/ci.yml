@@ -41,14 +41,14 @@ jobs:
         env:
           VK_LOADER_DRIVERS_SELECT: '*lvp*'
         run: |
-          ./build/debug/bin/AdventureRuntime --headless --validation --frames 30 --screenshot triangle.png 2>&1 | tee run.log
-          test -f triangle.png
+          ./build/debug/bin/AdventureRuntime --headless --validation --frames 30 --screenshot scene.png 2>&1 | tee run.log
+          test -f scene.png
           if grep -q "\[error\]" run.log; then echo "Validation errors found"; exit 1; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-triangle
-          path: triangle.png
+          name: linux-scene
+          path: scene.png
 
   windows:
     name: Windows (MSVC, build)

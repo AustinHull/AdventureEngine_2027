@@ -9,15 +9,17 @@ You already know the graphics pipeline: vertex and fragment shaders, buffers, te
 | Context (`wglCreateContext`, canvas `getContext`) | `VkInstance` + `VkPhysicalDevice` + `VkDevice` + `VkQueue` | `render/VulkanContext` |
 | Default framebuffer, `SwapBuffers` | `VkSwapchainKHR`: acquire, render, present | `render/Swapchain`, `core/Application` |
 | `glGetError` | Every call returns `VkResult`; **validation layers** check usage | `AE_VK_CHECK`, debug callback |
-| Global state (`glEnable`, `glBlendFunc`, `glUseProgram`) | One immutable `VkPipeline` per state combination | `render/TrianglePass::init` |
+| Global state (`glEnable`, `glBlendFunc`, `glUseProgram`) | One immutable `VkPipeline` per state combination | `render/PipelineBuilder`, `MeshPass::buildPipeline` |
 | `glDraw*` executes "now" | Commands are **recorded** into a `VkCommandBuffer`, then **submitted** | `FrameManager`, `Application::renderFrame` |
 | Implicit sync, driver tracks hazards | **You** add barriers, semaphores and fences | `vk::transitionImage`, frame fences |
 | FBO + color attachment | `VkImage` + `VkImageView`, used with `vkCmdBeginRendering` | `render/RenderTarget` |
-| `glBufferData` / `glTexImage2D` allocate for you | Allocate memory and bind it; VMA does this for us | `adventure/render/Vma.h` |
-| `glUniform*` (small values) | Push constants | `PushConstants` in TrianglePass |
-| UBO / texture bindings | Descriptor sets (later: bindless descriptor indexing) | milestone 2 |
+| `glBufferData` / `glTexImage2D` allocate for you | Allocate memory and bind it; VMA does this for us | `render/Buffer`, `render/Texture` |
+| `glGenerateMipmap` | No equivalent: blit each mip level from the one above | `Texture::createFromPixels` |
+| VAO + `glVertexAttribPointer` | Vertex binding + attribute descriptions, baked into the pipeline | `MeshPass::buildPipeline` |
+| `glUniform*` (small values) | Push constants | `PushConstants` in `render/MeshPass.cpp` |
+| UBO / texture bindings | Descriptor sets (later: bindless descriptor indexing) | `render/Descriptors`, `MeshPass` |
 | GLSL compiled by the driver at runtime | GLSL compiled **offline** to SPIR-V | `shaders/`, `cmake/Shaders.cmake` |
-| Clip space Y up, depth -1..1 | Clip space **Y down**, depth **0..1** | `GLM_FORCE_DEPTH_ZERO_TO_ONE`, `triangle.vert` |
+| Clip space Y up, depth -1..1 | Clip space **Y down**, depth **0..1** | `GLM_FORCE_DEPTH_ZERO_TO_ONE`, `FlyCamera::projection` |
 
 ## The three things that will bite you
 
@@ -47,7 +49,8 @@ Most Vulkan code is filling in structs. Learn to scan for the few fields that ma
 
 ## Exercises using this codebase
 
-1. Change the clear color and triangle colors; rebuild and watch the shaders recompile.
+1. With the editor running, edit `shaders/mesh.frag` (try `outColor = vec4(N * 0.5 + 0.5, 1.0);` to see normals) and save. It recompiles and reloads in about a second; GLSL errors show in the Console.
 2. Run `AdventureRuntime` under RenderDoc and find the blit from the scene target to the swapchain.
 3. Remove the `transitionImage` call before the blit in `runtime/src/main.cpp` and read what the validation layers say.
-4. Replace the hard-coded vertices with a vertex buffer (milestone 2's first step).
+4. Add a `makeSphere()` generator to `render/Mesh.cpp` and put a sphere in `DemoScene`.
+5. Switch `cullBackFaces()` to `VK_FRONT_FACE_CLOCKWISE` in `MeshPass` and work out why the crates turn inside out.

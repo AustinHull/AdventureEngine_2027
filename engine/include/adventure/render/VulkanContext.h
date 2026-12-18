@@ -50,6 +50,7 @@ public:
     uint32_t graphicsQueueFamily = 0;
     VmaAllocator allocator = VK_NULL_HANDLE;
     std::string deviceName;
+    VkPhysicalDeviceProperties properties{};  // limits such as maxSamplerAnisotropy
 
 private:
     VkCommandPool m_immediatePool = VK_NULL_HANDLE;
