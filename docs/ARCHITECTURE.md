@@ -1,0 +1,80 @@
+# Architecture
+
+## One engine, two programs
+
+```
+┌──────────────────────────┐   ┌──────────────────────────┐
+│ AdventureEditor          │   │ AdventureRuntime         │
+│ ImGui docking UI, asset  │   │ Thin player: loads a     │
+│ import, inspector,       │   │ packaged project and     │
+│ play mode                │   │ runs it                  │
+└────────────┬─────────────┘   └────────────┬─────────────┘
+             └──────────────┬───────────────┘
+                 ┌──────────▼──────────┐
+                 │  Adventure::Engine  │  static library
+                 │  core/  platform/   │
+                 │  render/            │
+                 └─────────────────────┘
+```
+
+The editor is **not** a separate tool that talks to the engine. It is an ordinary engine `Application` with extra UI. The game you preview in the editor runs on exactly the same code the runtime ships, so there are no "works in editor, broken in game" surprises.
+
+## The frame
+
+`ae::Application::run()` (in [engine/src/core/Application.cpp](../engine/src/core/Application.cpp)) owns the loop. Each frame:
+
+1. **Wait** on this frame slot's fence: the GPU has finished the last frame that used these resources.
+2. **Acquire** a swapchain image (skipped when headless).
+3. **Record** commands: the engine calls `onUpdate()`, then `onRender()`, on the subclass.
+4. **Submit**: wait for the acquire semaphore, signal the per-image render-finished semaphore and the frame fence.
+5. **Present.**
+
+`kFramesInFlight = 2` lets the CPU record frame N+1 while the GPU draws frame N.
+
+The contract for `onRender()`: the swapchain image arrives in `UNDEFINED` layout and must be left in `PRESENT_SRC_KHR`.
+
+## Offscreen-first rendering
+
+The scene **never** renders straight to the swapchain. It renders into an `ae::RenderTarget` (an RGBA8 image with `COLOR_ATTACHMENT | SAMPLED | TRANSFER_SRC` usage). Then:
+
+| Program | What happens to the scene image |
+|---|---|
+| Runtime | Blitted to the swapchain image (`vkCmdBlitImage2`) |
+| Editor | Transitioned to `SHADER_READ_ONLY`, then drawn with `ImGui::Image()` inside the Viewport panel. ImGui itself renders to the swapchain. |
+| Headless / tests | Copied to a buffer and written as a PNG (`ae::saveRenderTargetPng`) |
+
+This one decision is what makes the editor's live preview, screenshots, CI image tests and resolution-independent rendering all simple.
+
+## Modules
+
+| Path | Responsibility |
+|---|---|
+| `core/Application` | Lifetime, frame loop, swapchain recreation, headless mode |
+| `core/Log` | Thread-safe log, plus a ring buffer the editor Console reads |
+| `core/Paths` | Locates the executable and its compiled `shaders/` |
+| `platform/Window` | SDL3 window, Vulkan surface creation, instance extensions |
+| `render/VulkanContext` | Instance, validation messenger, GPU selection, device, queue, VMA, `immediateSubmit()` |
+| `render/Swapchain` | Swapchain plus per-image present semaphores; recreation |
+| `render/FrameManager` | Per-frame command pools, buffers, fences and semaphores |
+| `render/RenderTarget` | Offscreen color image that tracks its own layout |
+| `render/TrianglePass` | Milestone-1 pipeline (dynamic rendering, push constants) |
+| `render/Screenshot` | GPU-to-CPU readback, written as PNG |
+| `render/VkUtils` | `AE_VK_CHECK`, image barriers, blits, shader loading |
+
+## Key choices
+
+- **Vulkan 1.3 core features only**: dynamic rendering (no `VkRenderPass`), synchronization2, buffer device address, descriptor indexing. This removes most legacy boilerplate and sets up bindless rendering later.
+- **volk** loads Vulkan at runtime; nothing links `vulkan-1` directly. `VK_NO_PROTOTYPES` is defined project-wide.
+- **vk-bootstrap** handles instance, device and swapchain creation. Read its source once to see what it does for you.
+- **VMA** handles all GPU memory. Always include it through `adventure/render/Vma.h`.
+- **Everything fetched at pinned versions** ([cmake/Dependencies.cmake](../cmake/Dependencies.cmake)), so builds are reproducible on Windows and Linux.
+- **Shaders** are GLSL, compiled to SPIR-V at build time into `bin/shaders/`. Slang is a natural future upgrade.
+
+## Where it's going
+
+See [ROADMAP.md](ROADMAP.md). The big upcoming structural pieces:
+
+- **Render graph:** passes declare which resources they read and write; barriers and transient images are derived automatically. It replaces the conservative `transitionImage()` helper.
+- **ECS (EnTT) and scene serialization:** the Hierarchy and Inspector become real, and play mode snapshots and restores the scene.
+- **Asset database:** every asset gets a UUID and a `.meta` sidecar, imports convert to engine formats, and a file watcher triggers hot-reload.
+- **Scripting:** Lua (sol2) first, sandboxed so a broken script can't crash the editor.

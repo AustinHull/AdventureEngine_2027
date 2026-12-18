@@ -1,0 +1,37 @@
+// AdventureEditor: the developer kit.
+//
+// Usage:
+//   AdventureEditor [--project <dir>] [--no-vsync] [--validation | --no-validation]
+
+#include "EditorApp.h"
+
+#include <adventure/core/Log.h>
+
+#include <SDL3/SDL_main.h>
+
+#include <string_view>
+
+int main(int argc, char** argv) {
+    ae::ApplicationDesc desc;
+    desc.name = "AdventureEditor";
+    std::filesystem::path project = AE_DEFAULT_PROJECT_DIR;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--project" && i + 1 < argc) {
+            project = argv[++i];
+        } else if (arg == "--no-vsync") {
+            desc.vsync = false;
+        } else if (arg == "--validation") {
+            desc.validation = true;
+        } else if (arg == "--no-validation") {
+            desc.validation = false;
+        } else {
+            ae::log::error("Unknown argument '{}'", arg);
+            return 2;
+        }
+    }
+
+    ae::editor::EditorApp app(std::move(desc), std::filesystem::absolute(project));
+    return app.run();
+}

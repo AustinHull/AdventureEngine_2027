@@ -1,0 +1,23 @@
+# Build output
+build/
+out/
+cmake-build-*/
+
+# IDEs
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.user
+*.suo
+
+# clangd
+.cache/
+compile_commands.json
+
+# Runtime artifacts
+imgui.ini
+editor_layout.ini
+*.png
+!docs/**/*.png
+!samples/**/*.png

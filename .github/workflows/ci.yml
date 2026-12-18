@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (GCC, build + headless render test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
+            mesa-vulkan-drivers vulkan-validationlayers glslc
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/debug/_deps
+          key: deps-linux-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake --preset debug -DAE_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset debug
+
+      # lavapipe is Mesa's CPU Vulkan driver: it runs the real renderer with no GPU.
+      - name: Headless render test (lavapipe + validation)
+        env:
+          VK_LOADER_DRIVERS_SELECT: '*lvp*'
+        run: |
+          ./build/debug/bin/AdventureRuntime --headless --validation --frames 30 --screenshot triangle.png 2>&1 | tee run.log
+          test -f triangle.png
+          if grep -q "\[error\]" run.log; then echo "Validation errors found"; exit 1; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-triangle
+          path: triangle.png
+
+  windows:
+    name: Windows (MSVC, build)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/debug/_deps
+          key: deps-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure
+        run: cmake --preset debug
+
+      - name: Build
+        run: cmake --build --preset debug
