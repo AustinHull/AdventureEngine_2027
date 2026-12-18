@@ -10,6 +10,7 @@
 #include <adventure/scene/DemoScene.h>
 
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace ae::editor {
@@ -53,7 +54,7 @@ private:
     ShaderRebuilder m_shaderRebuilder;
 
     // Scene rendered into the Viewport panel.
-    RenderTarget m_viewportTarget;
+    std::unique_ptr<RenderTarget> m_viewportTarget = std::make_unique<RenderTarget>();
     VkDescriptorSet m_viewportTexture = VK_NULL_HANDLE;
     VkExtent2D m_requestedViewportExtent{1280, 720};
     MeshPass m_meshPass;

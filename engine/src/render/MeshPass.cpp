@@ -28,10 +28,10 @@ struct SceneUniforms {
 struct PushConstants {
     glm::mat4 model;
     glm::vec4 tint;
+    uint32_t textureIndex;
+    uint32_t pad[3];
 };
 static_assert(sizeof(PushConstants) <= 128, "Vulkan only guarantees 128 bytes of push constants");
-
-constexpr uint32_t kMaxMaterials = 256;
 
 }  // namespace
 
@@ -43,15 +43,14 @@ bool MeshPass::init(VulkanContext& ctx) {
     m_ctx = &ctx;
     VkDevice device = ctx.device;
 
-    m_descriptors.init(device, kMaxMaterials + kFramesInFlight);
+    m_descriptors.init(device, kFramesInFlight);
     m_sceneLayout = DescriptorLayoutBuilder()
                         .add(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
                         .build(device);
-    m_materialLayout = DescriptorLayoutBuilder()
-                           .add(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_SHADER_STAGE_FRAGMENT_BIT)
-                           .build(device);
+    m_sampler = createSampler(ctx);
+    m_textures.init(ctx, m_sampler);
 
-    const VkDescriptorSetLayout setLayouts[] = {m_sceneLayout, m_materialLayout};
+    const VkDescriptorSetLayout setLayouts[] = {m_sceneLayout, m_textures.layout()};
     VkPushConstantRange push{
         .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
         .offset = 0,
@@ -73,8 +72,6 @@ bool MeshPass::init(VulkanContext& ctx) {
         m_sceneSets[i] = m_descriptors.allocate(m_sceneLayout);
         writeUniformBuffer(device, m_sceneSets[i], 0, m_sceneBuffers[i].buffer, sizeof(SceneUniforms));
     }
-
-    m_sampler = createSampler(ctx);
 
     m_pipeline = buildPipeline();
     m_shaderWatcher.watch(paths::shader("mesh.vert"));
@@ -109,7 +106,7 @@ VkPipeline MeshPass::buildPipeline() {
     return pipeline;
 }
 
-void MeshPass::reloadShadersIfChanged() {
+void MeshPass::reloadShadersIfChanged(DeletionQueue& deletions) {
     if (!m_shaderWatcher.poll()) {
         return;
     }
@@ -118,20 +115,18 @@ void MeshPass::reloadShadersIfChanged() {
         log::warn("Shader reload failed; keeping the previous pipeline");
         return;
     }
-    vkDeviceWaitIdle(m_ctx->device);  // the old pipeline may still be in use
-    vkDestroyPipeline(m_ctx->device, m_pipeline, nullptr);
+    // Frames in flight may still use the old pipeline: destroy it once they're done.
+    deletions.push([device = m_ctx->device, old = m_pipeline] { vkDestroyPipeline(device, old, nullptr); });
     m_pipeline = fresh;
     log::info("Reloaded mesh shaders");
 }
 
-VkDescriptorSet MeshPass::createMaterial(const Texture& texture) {
-    VkDescriptorSet set = m_descriptors.allocate(m_materialLayout);
-    writeCombinedImageSampler(m_ctx->device, set, 0, texture.view, m_sampler);
-    return set;
+uint32_t MeshPass::addTexture(const Texture& texture) {
+    return m_textures.add(texture);
 }
 
-void MeshPass::freeMaterial(VkDescriptorSet material) {
-    m_descriptors.free(material);
+void MeshPass::removeTexture(uint32_t index) {
+    m_textures.remove(index);
 }
 
 void MeshPass::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const SceneView& view,
@@ -189,15 +184,15 @@ void MeshPass::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& ta
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &m_sceneSets[frameIndex], 0, nullptr);
+    // Both sets are bound once for the whole pass: per-frame data and all textures.
+    const VkDescriptorSet sets[] = {m_sceneSets[frameIndex], m_textures.set()};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 2, sets, 0, nullptr);
 
     for (const DrawItem& item : items) {
-        if (item.mesh == nullptr || item.material == VK_NULL_HANDLE) {
+        if (item.mesh == nullptr || item.texture == BindlessTextures::kInvalid) {
             continue;
         }
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 1, 1, &item.material, 0, nullptr);
-
-        PushConstants pc{.model = item.model, .tint = item.tint};
+        PushConstants pc{.model = item.model, .tint = item.tint, .textureIndex = item.texture, .pad = {}};
         vkCmdPushConstants(cmd, m_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                            &pc);
 
@@ -218,7 +213,7 @@ void MeshPass::destroy() {
     vkDestroyPipeline(device, m_pipeline, nullptr);
     vkDestroyPipelineLayout(device, m_layout, nullptr);
     vkDestroyDescriptorSetLayout(device, m_sceneLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, m_materialLayout, nullptr);
+    m_textures.destroy();
     vkDestroySampler(device, m_sampler, nullptr);
     m_descriptors.destroy();
     for (auto& buffer : m_sceneBuffers) {

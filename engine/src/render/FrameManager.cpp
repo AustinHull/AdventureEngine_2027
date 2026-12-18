@@ -39,15 +39,25 @@ void FrameManager::init(VulkanContext& ctx) {
     }
 }
 
+void FrameManager::flushAllDeletions() {
+    for (FrameData& frame : m_frames) {
+        frame.deletions.flush();
+    }
+}
+
 void FrameManager::destroy() {
     if (m_ctx == nullptr) {
         return;
     }
+    flushAllDeletions();
     for (FrameData& frame : m_frames) {
         vkDestroySemaphore(m_ctx->device, frame.imageAcquired, nullptr);
         vkDestroyFence(m_ctx->device, frame.inFlight, nullptr);
         vkDestroyCommandPool(m_ctx->device, frame.commandPool, nullptr);  // frees its buffers too
-        frame = {};
+        frame.commandPool = VK_NULL_HANDLE;
+        frame.cmd = VK_NULL_HANDLE;
+        frame.inFlight = VK_NULL_HANDLE;
+        frame.imageAcquired = VK_NULL_HANDLE;
     }
     m_ctx = nullptr;
 }

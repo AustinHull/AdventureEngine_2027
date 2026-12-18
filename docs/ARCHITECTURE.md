@@ -23,7 +23,7 @@ The editor is **not** a separate tool that talks to the engine. It is an ordinar
 
 `ae::Application::run()` (in [engine/src/core/Application.cpp](../engine/src/core/Application.cpp)) owns the loop. Each frame:
 
-1. **Wait** on this frame slot's fence: the GPU has finished the last frame that used these resources.
+1. **Wait** on this frame slot's fence: the GPU has finished the last frame that used these resources. Then run that slot's **deletion queue** (see below).
 2. **Acquire** a swapchain image (skipped when headless).
 3. **Record** commands: the engine calls `onUpdate()`, then `onRender()`, on the subclass.
 4. **Submit**: wait for the acquire semaphore, signal the per-image render-finished semaphore and the frame fence.
@@ -32,6 +32,8 @@ The editor is **not** a separate tool that talks to the engine. It is an ordinar
 `kFramesInFlight = 2` lets the CPU record frame N+1 while the GPU draws frame N.
 
 The contract for `onRender()`: the swapchain image arrives in `UNDEFINED` layout and must be left in `PRESENT_SRC_KHR`.
+
+**Destroying GPU objects.** Anything a frame in flight might still use (a resized viewport image, a replaced pipeline) goes on `Application::deferredDeletes()` instead of being destroyed on the spot. Each frame slot has its own `DeletionQueue`, flushed after that slot's fence signals, by which point every frame that could have used the object is done. This replaces `vkDeviceWaitIdle` stalls. The remaining waits are deliberate: swapchain recreation, screenshots and shutdown.
 
 ## Offscreen-first rendering
 
@@ -59,9 +61,12 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | `render/FrameManager` | Per-frame command pools, buffers, fences and semaphores |
 | `render/RenderTarget` | Offscreen color image (tracks its own layout) plus a D32 depth buffer |
 | `render/Buffer` | VMA-backed buffers; `createDeviceBuffer()` uploads through a staging buffer |
-| `render/Texture` | stb_image loading, staged upload, blit-generated mipmaps; samplers |
+| `render/Texture` | PNG/JPG via stb_image (blit-generated mipmaps) and KTX2 (mips uploaded as stored); samplers |
 | `render/Mesh` | `Vertex` format, cube/plane generators, `GpuMesh` upload |
 | `render/Descriptors` | Set layout builder, descriptor pool, write helpers |
+| `render/BindlessTextures` | One update-after-bind array holding every texture; slot allocation |
+| `render/Ktx2` | Minimal KTX2 reader (pre-built mips, BCn or uncompressed formats) |
+| `render/DeletionQueue` | Deferred destruction, flushed per frame slot |
 | `render/PipelineBuilder` | Graphics pipeline creation with sensible defaults |
 | `render/MeshPass` | Lit, textured, depth-tested meshes; per-frame UBO; shader hot-reload |
 | `scene/FlyCamera` | First-person camera; Vulkan-correct projection |
@@ -76,7 +81,8 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | Data | Mechanism | Changes |
 |---|---|---|
 | View-projection, camera position, light | Uniform buffer in **set 0** (one per frame in flight) | Once per frame |
-| Albedo texture + sampler | Descriptor **set 1** (one per material) | Per material |
+| Every texture | Bindless array in **set 1**, bound once per pass | When textures load |
+| Which texture to use | Index in push constants | Per draw |
 | Model matrix, tint | **Push constants** | Per draw |
 
 Shaders live in `shaders/` and compile to `bin/shaders/*.spv` at build time. `MeshPass` watches those `.spv` files and rebuilds its pipeline when they change, keeping the old one if the new shaders fail. The editor also watches the GLSL sources and reruns the `ae_shaders` build target when you save, so editing a shader updates the viewport in about a second.
@@ -87,6 +93,8 @@ Shaders live in `shaders/` and compile to `bin/shaders/*.spv` at build time. `Me
 - **volk** loads Vulkan at runtime; nothing links `vulkan-1` directly. `VK_NO_PROTOTYPES` is defined project-wide.
 - **vk-bootstrap** handles instance, device and swapchain creation. Read its source once to see what it does for you.
 - **VMA** handles all GPU memory. Always include it through `adventure/render/Vma.h`.
+- **Bindless textures** from the start: draws never rebind descriptor sets, which sets up GPU-driven rendering later.
+- **KTX2** is the shipping texture format (GPU-ready, mips included); PNG/JPG stay supported for quick iteration.
 - **Everything fetched at pinned versions** ([cmake/Dependencies.cmake](../cmake/Dependencies.cmake)), so builds are reproducible on Windows and Linux.
 - **Shaders** are GLSL, compiled to SPIR-V at build time into `bin/shaders/`. Slang is a natural future upgrade.
 

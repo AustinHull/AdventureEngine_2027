@@ -1,7 +1,9 @@
 #pragma once
 
 #include "adventure/core/FileWatcher.h"
+#include "adventure/render/BindlessTextures.h"
 #include "adventure/render/Buffer.h"
+#include "adventure/render/DeletionQueue.h"
 #include "adventure/render/Descriptors.h"
 #include "adventure/render/FrameManager.h"
 
@@ -33,7 +35,7 @@ struct SceneView {
 // One object to draw.
 struct DrawItem {
     const GpuMesh* mesh = nullptr;
-    VkDescriptorSet material = VK_NULL_HANDLE;  // from MeshPass::createMaterial()
+    uint32_t texture = 0;  // bindless index from MeshPass::addTexture()
     glm::mat4 model{1.0f};
     glm::vec4 tint{1.0f};
 };
@@ -42,8 +44,8 @@ struct DrawItem {
 //
 // Resources the shaders see:
 //   set 0, binding 0: SceneUniforms (uniform buffer, one per frame in flight)
-//   set 1, binding 0: the material's texture (combined image sampler)
-//   push constants:   model matrix + tint, per draw
+//   set 1, binding 0: every texture, as one bindless array (BindlessTextures)
+//   push constants:   model matrix, tint and texture index, per draw
 class MeshPass {
 public:
     MeshPass() = default;
@@ -54,17 +56,19 @@ public:
     bool init(VulkanContext& ctx);
     void destroy();
 
-    // A material is (for now) just a descriptor set pointing at a texture.
-    VkDescriptorSet createMaterial(const Texture& texture);
-    void freeMaterial(VkDescriptorSet material);
+    // Puts a texture in the bindless array; DrawItem::texture takes the index.
+    uint32_t addTexture(const Texture& texture);
+    // Frees the slot. Only once no in-flight frame uses it (see DeletionQueue).
+    void removeTexture(uint32_t index);
 
     // Leaves `target` color in COLOR_ATTACHMENT_OPTIMAL.
     void record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const SceneView& view,
                 std::span<const DrawItem> items);
 
-    // Rebuilds the pipeline if mesh.vert/.frag SPIR-V changed on disk. Keeps the
-    // old pipeline if the new shaders fail. Call outside command recording.
-    void reloadShadersIfChanged();
+    // Rebuilds the pipeline if mesh.vert/.frag SPIR-V changed on disk, keeping
+    // the old one if the new shaders fail. The replaced pipeline is destroyed
+    // through `deletions` once in-flight frames are done with it.
+    void reloadShadersIfChanged(DeletionQueue& deletions);
 
 private:
     VkPipeline buildPipeline();
@@ -72,7 +76,7 @@ private:
     VulkanContext* m_ctx = nullptr;
     DescriptorAllocator m_descriptors;
     VkDescriptorSetLayout m_sceneLayout = VK_NULL_HANDLE;
-    VkDescriptorSetLayout m_materialLayout = VK_NULL_HANDLE;
+    BindlessTextures m_textures;
     VkPipelineLayout m_layout = VK_NULL_HANDLE;
     VkPipeline m_pipeline = VK_NULL_HANDLE;
     VkSampler m_sampler = VK_NULL_HANDLE;

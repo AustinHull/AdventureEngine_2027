@@ -1,4 +1,5 @@
 #version 450
+#extension GL_EXT_nonuniform_qualifier : require  // runtime-sized descriptor arrays
 
 layout(set = 0, binding = 0) uniform Scene {
     mat4 viewProjection;
@@ -7,12 +8,13 @@ layout(set = 0, binding = 0) uniform Scene {
     vec4 lightColor;
 } scene;
 
-// set 1: the material. Like a sampler2D uniform in OpenGL, but bound as part of a descriptor set.
-layout(set = 1, binding = 0) uniform sampler2D albedoTexture;
+// set 1: every texture the engine has loaded (bindless). The draw picks one by index.
+layout(set = 1, binding = 0) uniform sampler2D textures[];
 
 layout(push_constant) uniform Push {
     mat4 model;
     vec4 tint;
+    uint textureIndex;  // slot in the bindless texture array
 } pc;
 
 layout(location = 0) in vec3 vWorldPos;
@@ -23,7 +25,9 @@ layout(location = 0) out vec4 outColor;
 
 void main() {
     // The texture is sRGB, so this sample is already converted to linear.
-    vec3 albedo = texture(albedoTexture, vUV).rgb * pc.tint.rgb;
+    // The index is the same for the whole draw (it comes from push constants),
+    // so no nonuniformEXT() is needed here.
+    vec3 albedo = texture(textures[pc.textureIndex], vUV).rgb * pc.tint.rgb;
 
     vec3 N = normalize(vNormal);
     vec3 L = normalize(-scene.lightDirection.xyz);  // toward the light

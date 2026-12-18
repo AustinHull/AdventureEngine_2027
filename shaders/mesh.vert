@@ -12,6 +12,7 @@ layout(set = 0, binding = 0) uniform Scene {
 layout(push_constant) uniform Push {
     mat4 model;
     vec4 tint;
+    uint textureIndex;  // slot in the bindless texture array
 } pc;
 
 layout(location = 0) in vec3 inPosition;

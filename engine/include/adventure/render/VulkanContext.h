@@ -51,6 +51,7 @@ public:
     VmaAllocator allocator = VK_NULL_HANDLE;
     std::string deviceName;
     VkPhysicalDeviceProperties properties{};  // limits such as maxSamplerAnisotropy
+    bool supportsBC = false;                  // BC1-7 block-compressed textures (desktop GPUs)
 
 private:
     VkCommandPool m_immediatePool = VK_NULL_HANDLE;

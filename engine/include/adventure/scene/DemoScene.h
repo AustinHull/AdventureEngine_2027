@@ -41,7 +41,7 @@ public:
     struct SceneTexture {
         std::filesystem::path path;  // empty for the fallback
         std::unique_ptr<Texture> texture;
-        VkDescriptorSet material = VK_NULL_HANDLE;
+        uint32_t bindlessIndex = 0;  // slot in MeshPass's texture array
     };
 
     bool init(VulkanContext& ctx, MeshPass& pass, const std::filesystem::path& projectDir);

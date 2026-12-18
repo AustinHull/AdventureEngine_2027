@@ -79,7 +79,7 @@ protected:
             ae::saveRenderTargetPng(vulkan(), m_target, m_screenshotPath.empty() ? "screenshot.png" : m_screenshotPath);
             m_screenshotRequested = false;
         }
-        m_meshPass.reloadShadersIfChanged();
+        m_meshPass.reloadShadersIfChanged(deferredDeletes());
 
         if (!headless()) {
             ae::FlyCameraInput input = ae::readFlyCameraKeys();

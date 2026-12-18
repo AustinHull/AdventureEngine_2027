@@ -11,10 +11,12 @@ add_library(AdventureEngine STATIC
     src/render/VkUtils.cpp
     src/render/Buffer.cpp
     src/render/Texture.cpp
+    src/render/Ktx2.cpp
     src/render/Mesh.cpp
     src/render/Descriptors.cpp
     src/render/PipelineBuilder.cpp
     src/render/MeshPass.cpp
+    src/render/BindlessTextures.cpp
     src/scene/FlyCamera.cpp
     src/scene/DemoScene.cpp
     src/render/Screenshot.cpp

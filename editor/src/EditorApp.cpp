@@ -36,7 +36,7 @@ ImVec4 colorFor(log::Level level) {
 bool isImage(const std::filesystem::path& path) {
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp";
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".ktx2";
 }
 
 std::string textureLabel(const DemoScene::SceneTexture& t) {
@@ -60,13 +60,12 @@ bool EditorApp::onInit() {
         return false;
     }
 
-    if (!m_viewportTarget.create(vulkan(), m_requestedViewportExtent)) {
+    // ImGui only samples the target after the scene pass has rendered it and moved
+    // it to SHADER_READ_ONLY in the same frame, so no initial transition is needed.
+    if (!m_viewportTarget->create(vulkan(), m_requestedViewportExtent)) {
         return false;
     }
-    // Put it in the layout ImGui samples from before registering it.
-    vulkan().immediateSubmit(
-        [&](VkCommandBuffer cmd) { m_viewportTarget.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); });
-    m_viewportTexture = m_imgui.addTexture(m_viewportTarget.view);
+    m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 
     if (!m_meshPass.init(vulkan()) || !m_scene.init(vulkan(), m_meshPass, m_projectDir)) {
         return false;
@@ -86,7 +85,7 @@ void EditorApp::onShutdown() {
     m_imgui.removeTexture(m_viewportTexture);
     m_scene.destroy();
     m_meshPass.destroy();
-    m_viewportTarget.destroy();
+    m_viewportTarget.reset();
     m_imgui.shutdown();
 }
 
@@ -116,17 +115,21 @@ void EditorApp::resizeViewportIfNeeded() {
     if (want.width == 0 || want.height == 0) {
         return;
     }
-    if (want.width == m_viewportTarget.extent.width && want.height == m_viewportTarget.extent.height) {
+    if (want.width == m_viewportTarget->extent.width && want.height == m_viewportTarget->extent.height) {
         return;
     }
 
-    // The old image may still be in use by frames in flight.
-    vkDeviceWaitIdle(vulkan().device);
-    m_imgui.removeTexture(m_viewportTexture);
-    m_viewportTarget.create(vulkan(), want);
-    vulkan().immediateSubmit(
-        [&](VkCommandBuffer cmd) { m_viewportTarget.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); });
-    m_viewportTexture = m_imgui.addTexture(m_viewportTarget.view);
+    // Frames in flight may still be drawing into, or sampling, the old target.
+    // Hand it to the deletion queue instead of stalling the GPU.
+    std::shared_ptr<RenderTarget> old(std::move(m_viewportTarget));
+    deferredDeletes().push([this, old, texture = m_viewportTexture] {
+        m_imgui.removeTexture(texture);
+        old->destroy();
+    });
+
+    m_viewportTarget = std::make_unique<RenderTarget>();
+    m_viewportTarget->create(vulkan(), want);
+    m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 }
 
 void EditorApp::updateCamera(float dt) {
@@ -173,7 +176,7 @@ void EditorApp::onUpdate(const FrameContext& frame) {
     // Resize before building UI so this frame's ImGui::Image uses the new texture.
     resizeViewportIfNeeded();
     m_shaderRebuilder.poll();
-    m_meshPass.reloadShadersIfChanged();
+    m_meshPass.reloadShadersIfChanged(deferredDeletes());
 
     updateCamera(frame.deltaTime);
     if (m_playState == PlayState::Playing) {
@@ -194,9 +197,9 @@ void EditorApp::onRender(FrameContext& frame) {
     // 1. Scene -> offscreen target, then make it sampleable for the Viewport panel.
     m_scene.buildDrawList(m_drawList);
     const float aspect =
-        static_cast<float>(m_viewportTarget.extent.width) / static_cast<float>(m_viewportTarget.extent.height);
-    m_meshPass.record(cmd, frame.frameIndex, m_viewportTarget, m_scene.view(aspect), m_drawList);
-    m_viewportTarget.transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        static_cast<float>(m_viewportTarget->extent.width) / static_cast<float>(m_viewportTarget->extent.height);
+    m_meshPass.record(cmd, frame.frameIndex, *m_viewportTarget, m_scene.view(aspect), m_drawList);
+    m_viewportTarget->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     // 2. Editor UI -> swapchain.
     vk::transitionImage(cmd, frame.swapchainImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -258,7 +261,7 @@ void EditorApp::drawMenuBar() {
         }
         if (ImGui::MenuItem("Save Viewport Screenshot")) {
             vkDeviceWaitIdle(vulkan().device);
-            saveRenderTargetPng(vulkan(), m_viewportTarget, m_projectDir / "viewport.png");
+            saveRenderTargetPng(vulkan(), *m_viewportTarget, m_projectDir / "viewport.png");
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) {
@@ -443,7 +446,7 @@ void EditorApp::drawStats(const FrameContext& frame) {
         ImGui::Text("Frame: %llu", static_cast<unsigned long long>(frame.frameNumber));
         ImGui::Text("Draw calls: %zu", m_drawList.size());
         ImGui::Text("Textures: %zu", m_scene.textures().size());
-        ImGui::Text("Viewport: %u x %u", m_viewportTarget.extent.width, m_viewportTarget.extent.height);
+        ImGui::Text("Viewport: %u x %u", m_viewportTarget->extent.width, m_viewportTarget->extent.height);
         ImGui::Text("Window: %u x %u", frame.swapchainExtent.width, frame.swapchainExtent.height);
     }
     ImGui::End();

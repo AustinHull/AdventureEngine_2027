@@ -75,6 +75,10 @@ protected:
     Window* window() { return m_window.get(); }
     uint64_t frameNumber() const { return m_frameNumber; }
 
+    // Queue for destroying GPU objects that the current or previous frames may
+    // still be using. Runs once those frames have finished on the GPU.
+    DeletionQueue& deferredDeletes() { return m_frames.current().deletions; }
+
     // Output extent for this frame: swapchain extent, or headlessExtent.
     VkExtent2D outputExtent() const;
 
