@@ -9,11 +9,37 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–2 of 11 complete.** The renderer draws lit, textured, depth-tested meshes (vertex/index buffers, bindless textures, mipmapped PNG and block-compressed KTX2 textures, a per-frame deletion queue) into an offscreen target. The runtime presents it; the editor shows it in a Viewport you can fly through, with a Scene Hierarchy, an Inspector for transforms, tint, textures and lights (directional, point and spot, each shown as an icon in the Viewport), a Content Browser, a Console, Stats, Play/Pause/Stop, and shader hot-reload. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: milestones 1–2 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 
-**Controls (editor Viewport and runtime):** hold the right mouse button to look; WASD to move, Q/E down/up, Shift to go faster.
+![AdventureEditor: a spot light selected in the Viewport, with the Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
 
-![AdventureEditor: Viewport, Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
+## What works today
+
+**Renderer**
+- Lit, textured, depth-tested meshes drawn into an offscreen target, using Vulkan 1.3 dynamic rendering
+- Bindless textures: every texture lives in one descriptor array, picked per draw by index
+- PNG/JPG textures with generated mipmaps, and block-compressed KTX2 textures (BC1–7)
+- Directional, point and spot lights, up to 16 per scene
+- Shader hot-reload, and a per-frame deletion queue so resizing and reloading never stall the GPU
+
+**Editor**
+- A Viewport you fly through, with clickable icons that show each light's position, direction, range and cone
+- Scene Hierarchy, plus an Inspector for object transforms, tint and textures, and for every light setting (type, color, intensity, range, cone angles)
+- Content Browser with drag-and-drop import (double-click an image to apply it to the selected object), plus a Console and Stats
+- Play / Pause / Stop: Stop restores the scene as it was before Play
+
+**Runtime**
+- Plays the same scene in its own window, or headless for CI, with screenshots for automated checks
+
+## Controls
+
+| Where | Input | Does |
+|---|---|---|
+| Editor Viewport and runtime | Hold right mouse button | Look around |
+| Runtime; editor Viewport while looking | W A S D, Q / E, Shift | Move, down / up, faster |
+| Editor Viewport | Click a light's icon | Select that light |
+| Editor Hierarchy | Add Light | Add a directional, point or spot light in front of the camera |
+| Runtime | F12 / Esc | Save `screenshot.png` / quit |
 
 ## Quick start
 
@@ -45,7 +71,8 @@ Headless smoke test (no window needed):
 engine/      Engine core library (Adventure::Engine)
   include/adventure/core       Application, logging, paths
   include/adventure/platform   Window (SDL3)
-  include/adventure/render     Vulkan context, swapchain, frames, render targets, passes
+  include/adventure/render     Vulkan context, swapchain, frames, textures, lights, passes
+  include/adventure/scene      Fly camera and the demo scene
 editor/      AdventureEditor: the developer kit (Dear ImGui)
 runtime/     AdventureRuntime: the game player
 shaders/     GLSL sources, compiled to SPIR-V at build time
