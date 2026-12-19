@@ -5,6 +5,7 @@
 // editor.
 //
 // Controls: hold the right mouse button to look; WASD move, Q/E down/up, Shift fast.
+//           Gamepad: left stick move, right stick look, triggers down/up, stick click fast.
 //           F12 saves screenshot.png; Esc quits.
 //
 // Usage:
@@ -36,63 +37,72 @@ struct RuntimeOptions {
     std::filesystem::path projectDir = AE_DEFAULT_PROJECT_DIR;
 };
 
-class RuntimeApp final : public ae::Application {
+// The game: the demo scene, a fly camera, and presenting to the window.
+// Gameplay (the spinning crates) runs in onFixedUpdate at a fixed 60 Hz; the
+// camera runs in onUpdate every frame so it stays responsive at any FPS.
+class GameLayer final : public ae::Layer {
 public:
-    explicit RuntimeApp(RuntimeOptions options)
-        : Application(options.app),
+    explicit GameLayer(const RuntimeOptions& options)
+        : Layer("Game"),
           m_maxFrames(options.maxFrames),
-          m_screenshotPath(std::move(options.screenshotPath)),
-          m_projectDir(std::move(options.projectDir)) {
-        if (headless() && m_maxFrames == 0) {
+          m_screenshotPath(options.screenshotPath),
+          m_projectDir(options.projectDir) {}
+
+    bool onAttach() override {
+        if (app().headless() && m_maxFrames == 0) {
             m_maxFrames = 1;  // headless always terminates
         }
-    }
-
-protected:
-    bool onInit() override {
-        if (!m_target.create(vulkan(), outputExtent()) || !m_meshPass.init(vulkan())) {
+        if (!m_target.create(app().vulkan(), app().outputExtent()) || !m_meshPass.init(app().vulkan())) {
             return false;
         }
-        return m_scene.init(vulkan(), m_meshPass, m_projectDir);
+        return m_scene.init(app().vulkan(), m_meshPass, m_projectDir);
     }
 
-    void onSwapchainRecreated() override { m_target.create(vulkan(), outputExtent()); }
-
-    void onEvent(const SDL_Event& event) override {
-        if (event.type == SDL_EVENT_KEY_DOWN) {
-            if (event.key.key == SDLK_ESCAPE) {
-                requestQuit();
-            } else if (event.key.key == SDLK_F12) {
-                m_screenshotRequested = true;
-            }
-        } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
-            SDL_SetWindowRelativeMouseMode(window()->handle(), true);  // hide cursor, report raw motion
-        } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) {
-            SDL_SetWindowRelativeMouseMode(window()->handle(), false);
+    void onDetach() override {
+        if (app().headless() && !m_screenshotPath.empty()) {
+            ae::saveRenderTargetPng(app().vulkan(), m_target, m_screenshotPath);
         }
+        ae::log::info("Rendered {} frames", app().frameNumber());
+        m_scene.destroy();
+        m_meshPass.destroy();
+        m_target.destroy();
     }
+
+    void onSwapchainRecreated() override { m_target.create(app().vulkan(), app().outputExtent()); }
+
+    bool onEvent(const SDL_Event& event) override {
+        // Look around while the right mouse button is held: relative mode
+        // hides the cursor and reports raw movement.
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT) {
+            SDL_SetWindowRelativeMouseMode(app().window()->handle(), true);
+            return true;
+        }
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) {
+            SDL_SetWindowRelativeMouseMode(app().window()->handle(), false);
+            return true;
+        }
+        return false;
+    }
+
+    void onFixedUpdate(float dt) override { m_scene.update(dt); }
 
     void onUpdate(const ae::FrameContext& frame) override {
-        if (m_screenshotRequested) {
+        const ae::Input& input = app().input();
+        if (input.keyPressed(ae::Key::Escape)) {
+            app().requestQuit();
+        }
+        if (input.keyPressed(ae::Key::F12)) {
             // The previous frame's image is still in the target.
-            vkDeviceWaitIdle(vulkan().device);
-            ae::saveRenderTargetPng(vulkan(), m_target, m_screenshotPath.empty() ? "screenshot.png" : m_screenshotPath);
-            m_screenshotRequested = false;
+            vkDeviceWaitIdle(app().vulkan().device);
+            ae::saveRenderTargetPng(app().vulkan(), m_target,
+                                    m_screenshotPath.empty() ? "screenshot.png" : m_screenshotPath);
         }
-        m_meshPass.reloadShadersIfChanged(deferredDeletes());
+        m_meshPass.reloadShadersIfChanged(app().deferredDeletes());
 
-        if (!headless()) {
-            ae::FlyCameraInput input = ae::readFlyCameraKeys();
-            float dx = 0.0f;
-            float dy = 0.0f;
-            SDL_GetRelativeMouseState(&dx, &dy);  // always read, so motion doesn't pile up
-            if (SDL_GetWindowRelativeMouseMode(window()->handle())) {
-                input.lookDelta = {dx, dy};
-            }
-            m_scene.camera.update(frame.deltaTime, input);
+        if (!app().headless()) {
+            const bool looking = SDL_GetWindowRelativeMouseMode(app().window()->handle());
+            m_scene.camera.update(frame.deltaTime, ae::readFlyCameraInput(input, {.mouse = looking}));
         }
-        // Headless runs use a fixed timestep so screenshots are reproducible.
-        m_scene.update(headless() ? 1.0f / 60.0f : frame.deltaTime);
     }
 
     void onRender(ae::FrameContext& frame) override {
@@ -114,18 +124,8 @@ protected:
         }
 
         if (m_maxFrames != 0 && frame.frameNumber + 1 >= m_maxFrames) {
-            requestQuit();
+            app().requestQuit();
         }
-    }
-
-    void onShutdown() override {
-        if (headless() && !m_screenshotPath.empty()) {
-            ae::saveRenderTargetPng(vulkan(), m_target, m_screenshotPath);
-        }
-        ae::log::info("Rendered {} frames", frameNumber());
-        m_scene.destroy();
-        m_meshPass.destroy();
-        m_target.destroy();
     }
 
 private:
@@ -136,7 +136,6 @@ private:
     uint64_t m_maxFrames = 0;
     std::filesystem::path m_screenshotPath;
     std::filesystem::path m_projectDir;
-    bool m_screenshotRequested = false;
 };
 
 bool parseArgs(int argc, char** argv, RuntimeOptions& out) {
@@ -174,6 +173,7 @@ int main(int argc, char** argv) {
     if (!parseArgs(argc, argv, options)) {
         return 2;
     }
-    RuntimeApp app(std::move(options));
+    ae::Application app(options.app);
+    app.pushLayer(std::make_unique<GameLayer>(options));
     return app.run();
 }

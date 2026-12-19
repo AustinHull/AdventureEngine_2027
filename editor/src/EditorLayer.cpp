@@ -1,7 +1,8 @@
-#include "EditorApp.h"
+#include "EditorLayer.h"
 
 #include <adventure/core/Log.h>
 #include <adventure/core/Paths.h>
+#include <adventure/core/Profile.h>
 #include <adventure/render/Screenshot.h>
 #include <adventure/render/VkUtils.h>
 
@@ -52,29 +53,28 @@ std::string textureLabel(const DemoScene::SceneTexture& t) {
 
 }  // namespace
 
-EditorApp::EditorApp(ApplicationDesc desc, std::filesystem::path projectDir)
-    : Application(std::move(desc)), m_projectDir(std::move(projectDir)) {}
+EditorLayer::EditorLayer(std::filesystem::path projectDir) : Layer("Editor"), m_projectDir(std::move(projectDir)) {}
 
-bool EditorApp::onInit() {
-    if (headless() || window() == nullptr) {
+bool EditorLayer::onAttach() {
+    if (app().headless() || app().window() == nullptr) {
         log::error("The editor needs a window; it cannot run headless.");
         return false;
     }
 
     const std::string ini = (paths::executableDir() / "editor_layout.ini").string();
     m_resetLayout = !std::filesystem::exists(ini);  // first run: build the default layout
-    if (!m_imgui.init(vulkan(), *window(), swapchain(), ini)) {
+    if (!m_imgui.init(app().vulkan(), *app().window(), app().swapchain(), ini)) {
         return false;
     }
 
     // ImGui only samples the target after the scene pass has rendered it and moved
     // it to SHADER_READ_ONLY in the same frame, so no initial transition is needed.
-    if (!m_viewportTarget->create(vulkan(), m_requestedViewportExtent)) {
+    if (!m_viewportTarget->create(app().vulkan(), m_requestedViewportExtent)) {
         return false;
     }
     m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 
-    if (!m_meshPass.init(vulkan()) || !m_scene.init(vulkan(), m_meshPass, m_projectDir)) {
+    if (!m_meshPass.init(app().vulkan()) || !m_scene.init(app().vulkan(), m_meshPass, m_projectDir)) {
         return false;
     }
 
@@ -82,13 +82,13 @@ bool EditorApp::onInit() {
     m_contentBrowser.onOpenFile = [this](const std::filesystem::path& path) { openAsset(path); };
     m_shaderRebuilder.init();
 
-    window()->setTitle("AdventureEditor | " + m_projectDir.filename().string());
+    app().window()->setTitle("AdventureEditor | " + m_projectDir.filename().string());
     log::info("Project: {}", m_projectDir.string());
     log::info("Viewport: hold right mouse to fly (WASD, Q/E, Shift). Drag files onto the window to import them.");
     return true;
 }
 
-void EditorApp::onShutdown() {
+void EditorLayer::onDetach() {
     m_imgui.removeTexture(m_viewportTexture);
     m_scene.destroy();
     m_meshPass.destroy();
@@ -96,28 +96,59 @@ void EditorApp::onShutdown() {
     m_imgui.shutdown();
 }
 
-void EditorApp::onEvent(const SDL_Event& event) {
+bool EditorLayer::onEvent(const SDL_Event& event) {
     m_imgui.processEvent(event);
 
     if (event.type == SDL_EVENT_DROP_FILE && event.drop.data != nullptr) {
         m_contentBrowser.importFile(std::filesystem::path(reinterpret_cast<const char8_t*>(event.drop.data)));
     }
 
-    // Start flying when the right button goes down over the viewport; stop on release.
+    // Start flying when the right button goes down over the viewport; stop on
+    // release, or if another window takes focus mid-flight.
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_RIGHT && m_viewportHovered) {
-        m_cameraLooking = true;
-        SDL_SetWindowRelativeMouseMode(window()->handle(), true);
-    } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT && m_cameraLooking) {
-        m_cameraLooking = false;
-        SDL_SetWindowRelativeMouseMode(window()->handle(), false);
+        startCameraLook(event.button.x, event.button.y);
+    } else if (m_cameraLooking && ((event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) ||
+                                   event.type == SDL_EVENT_WINDOW_FOCUS_LOST)) {
+        stopCameraLook();
     }
+    return false;  // the editor is the only layer; nothing below it to protect
 }
 
-void EditorApp::onSwapchainRecreated() {
+// While flying, the cursor must stay put and the UI must ignore the mouse.
+// In relative mode SDL hides the cursor and reports raw movement, but it
+// still moves a hidden "virtual" cursor by the same amount, passes that
+// position to ImGui (which then highlights whatever panel it crosses), and
+// on exit leaves the real cursor wherever the virtual one ended up. On some
+// systems (X11) the hidden system cursor really moves too, and reappears if
+// it leaves the window. So: switch ImGui's mouse handling off, pin the
+// system cursor to a 2x2 pixel box where it was (raw movement still arrives,
+// it just can't move the cursor), and put everything back when flying ends.
+void EditorLayer::startCameraLook(float x, float y) {
+    m_cameraLooking = true;
+    m_lookStartCursor = {x, y};
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+    SDL_Window* window = app().window()->handle();
+    const SDL_Rect pin{static_cast<int>(x) - 1, static_cast<int>(y) - 1, 2, 2};
+    SDL_SetWindowMouseRect(window, &pin);
+    SDL_SetWindowRelativeMouseMode(window, true);
+}
+
+void EditorLayer::stopCameraLook() {
+    m_cameraLooking = false;
+    SDL_Window* window = app().window()->handle();
+    SDL_SetWindowRelativeMouseMode(window, false);
+    SDL_SetWindowMouseRect(window, nullptr);
+    SDL_WarpMouseInWindow(window, m_lookStartCursor.x, m_lookStartCursor.y);
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
+    io.AddMousePosEvent(m_lookStartCursor.x, m_lookStartCursor.y);  // so ImGui doesn't use the drifted position
+}
+
+void EditorLayer::onSwapchainRecreated() {
     m_imgui.onSwapchainRecreated(2);
 }
 
-void EditorApp::resizeViewportIfNeeded() {
+void EditorLayer::resizeViewportIfNeeded() {
     const VkExtent2D want = m_requestedViewportExtent;
     if (want.width == 0 || want.height == 0) {
         return;
@@ -129,29 +160,29 @@ void EditorApp::resizeViewportIfNeeded() {
     // Frames in flight may still be drawing into, or sampling, the old target.
     // Hand it to the deletion queue instead of stalling the GPU.
     std::shared_ptr<RenderTarget> old(std::move(m_viewportTarget));
-    deferredDeletes().push([this, old, texture = m_viewportTexture] {
+    app().deferredDeletes().push([this, old, texture = m_viewportTexture] {
         m_imgui.removeTexture(texture);
         old->destroy();
     });
 
     m_viewportTarget = std::make_unique<RenderTarget>();
-    m_viewportTarget->create(vulkan(), want);
+    m_viewportTarget->create(app().vulkan(), want);
     m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 }
 
-void EditorApp::updateCamera(float dt) {
-    float dx = 0.0f;
-    float dy = 0.0f;
-    SDL_GetRelativeMouseState(&dx, &dy);  // always read, so motion doesn't pile up
-    if (!m_cameraLooking) {
-        return;  // WASD only moves the camera while flying, so typing in panels is safe
-    }
-    FlyCameraInput input = readFlyCameraKeys();
-    input.lookDelta = {dx, dy};
-    m_scene.camera.update(dt, input);
+void EditorLayer::updateCamera(float dt) {
+    // Keyboard and mouse fly the camera only while the right button is held,
+    // so typing in panels never moves it. A gamepad flies it whenever the
+    // Viewport panel has focus.
+    const FlyCameraSources sources{
+        .keyboard = m_cameraLooking,
+        .mouse = m_cameraLooking,
+        .gamepad = m_cameraLooking || m_viewportFocused,
+    };
+    m_scene.camera.update(dt, readFlyCameraInput(app().input(), sources));
 }
 
-void EditorApp::openAsset(const std::filesystem::path& path) {
+void EditorLayer::openAsset(const std::filesystem::path& path) {
     if (!isImage(path)) {
         log::info("No editor for {} yet", path.filename().string());
         return;
@@ -168,7 +199,7 @@ void EditorApp::openAsset(const std::filesystem::path& path) {
     }
 }
 
-void EditorApp::setPlayState(PlayState next) {
+void EditorLayer::setPlayState(PlayState next) {
     if (m_playState == PlayState::Editing && next == PlayState::Playing) {
         m_editSnapshot = m_scene.objects;  // play mode never changes the edited scene
         m_editLightSnapshot = m_scene.lights;
@@ -184,16 +215,20 @@ void EditorApp::setPlayState(PlayState next) {
     m_playState = next;
 }
 
-void EditorApp::onUpdate(const FrameContext& frame) {
+void EditorLayer::onFixedUpdate(float dt) {
+    // Gameplay advances in fixed steps, and only while playing.
+    if (m_playState == PlayState::Playing) {
+        m_scene.update(dt);
+    }
+}
+
+void EditorLayer::onUpdate(const FrameContext& frame) {
     // Resize before building UI so this frame's ImGui::Image uses the new texture.
     resizeViewportIfNeeded();
     m_shaderRebuilder.poll();
-    m_meshPass.reloadShadersIfChanged(deferredDeletes());
+    m_meshPass.reloadShadersIfChanged(app().deferredDeletes());
 
     updateCamera(frame.deltaTime);
-    if (m_playState == PlayState::Playing) {
-        m_scene.update(frame.deltaTime);
-    }
 
     const float fps = frame.deltaTime > 0.0f ? 1.0f / frame.deltaTime : 0.0f;
     m_fpsSmoothed = m_fpsSmoothed == 0.0f ? fps : m_fpsSmoothed * 0.95f + fps * 0.05f;
@@ -203,7 +238,7 @@ void EditorApp::onUpdate(const FrameContext& frame) {
     m_imgui.endFrame();
 }
 
-void EditorApp::onRender(FrameContext& frame) {
+void EditorLayer::onRender(FrameContext& frame) {
     VkCommandBuffer cmd = frame.cmd;
 
     // 1. Scene -> offscreen target, then make it sampleable for the Viewport panel.
@@ -224,7 +259,8 @@ void EditorApp::onRender(FrameContext& frame) {
 // UI
 // ---------------------------------------------------------------------------
 
-void EditorApp::buildUi(const FrameContext& frame) {
+void EditorLayer::buildUi(const FrameContext& frame) {
+    AE_PROFILE_FUNCTION();
     drawMenuBar();
 
     const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
@@ -236,13 +272,13 @@ void EditorApp::buildUi(const FrameContext& frame) {
     drawViewport();
     if (m_showHierarchy) drawHierarchy();
     if (m_showInspector) drawInspector();
-    if (m_showContent) m_contentBrowser.draw(&m_showContent, window()->handle());
+    if (m_showContent) m_contentBrowser.draw(&m_showContent, app().window()->handle());
     if (m_showConsole) drawConsole();
     if (m_showStats) drawStats(frame);
     if (m_showDemo) ImGui::ShowDemoWindow(&m_showDemo);
 }
 
-void EditorApp::setupDefaultLayout(ImGuiID dockspaceId) {
+void EditorLayer::setupDefaultLayout(ImGuiID dockspaceId) {
     ImGui::DockBuilderRemoveNode(dockspaceId);
     ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetMainViewport()->WorkSize);
@@ -263,21 +299,21 @@ void EditorApp::setupDefaultLayout(ImGuiID dockspaceId) {
     ImGui::DockBuilderFinish(dockspaceId);
 }
 
-void EditorApp::drawMenuBar() {
+void EditorLayer::drawMenuBar() {
     if (!ImGui::BeginMainMenuBar()) {
         return;
     }
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("Import Asset...")) {
-            m_contentBrowser.openImportDialog(window()->handle());
+            m_contentBrowser.openImportDialog(app().window()->handle());
         }
         if (ImGui::MenuItem("Save Viewport Screenshot")) {
-            vkDeviceWaitIdle(vulkan().device);
-            saveRenderTargetPng(vulkan(), *m_viewportTarget, m_projectDir / "viewport.png");
+            vkDeviceWaitIdle(app().vulkan().device);
+            saveRenderTargetPng(app().vulkan(), *m_viewportTarget, m_projectDir / "viewport.png");
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) {
-            requestQuit();
+            app().requestQuit();
         }
         ImGui::EndMenu();
     }
@@ -309,7 +345,7 @@ void EditorApp::drawMenuBar() {
     ImGui::EndMainMenuBar();
 }
 
-void EditorApp::drawToolbar() {
+void EditorLayer::drawToolbar() {
     // Play / Pause / Stop, centered in the menu bar.
     const float width = 220.0f;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - width) * 0.5f));
@@ -334,7 +370,7 @@ void EditorApp::drawToolbar() {
     ImGui::EndDisabled();
 }
 
-void EditorApp::drawViewport() {
+void EditorLayer::drawViewport() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     if (ImGui::Begin(kViewport)) {
         const ImVec2 origin = ImGui::GetCursorPos();  // top-left of the content area, below the tab bar
@@ -344,6 +380,7 @@ void EditorApp::drawViewport() {
         if (m_viewportTexture != VK_NULL_HANDLE) {
             ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_viewportTexture)), avail);
             m_viewportHovered = ImGui::IsItemHovered();
+            m_viewportFocused = ImGui::IsWindowFocused();
             if (m_showLightIcons) {
                 drawLightIcons(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
             }
@@ -358,6 +395,7 @@ void EditorApp::drawViewport() {
         }
     } else {
         m_viewportHovered = false;
+        m_viewportFocused = false;
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -372,7 +410,7 @@ void EditorApp::drawViewport() {
 //
 // The selected light also shows its shape in the world: a point light's range
 // as three circles, a spot light's cone out to its range.
-void EditorApp::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) {
+void EditorLayer::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) {
     if (imageSize.x < 1.0f || imageSize.y < 1.0f) {
         return;
     }
@@ -401,17 +439,6 @@ void EditorApp::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) 
         ImVec2 pb;
         if (toScreen(a, pa) && toScreen(b, pb)) {
             draw->AddLine(pa, pb, color, 1.5f);
-        }
-    };
-    // A 3D circle around `center` in the plane spanned by unit vectors u and v.
-    auto circle3d = [&](const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, float radius, ImU32 color) {
-        constexpr int kSegments = 48;
-        glm::vec3 prev = center + u * radius;
-        for (int i = 1; i <= kSegments; ++i) {
-            const float a = static_cast<float>(i) / kSegments * 6.2831853f;
-            const glm::vec3 next = center + (u * std::cos(a) + v * std::sin(a)) * radius;
-            line3d(prev, next, color);
-            prev = next;
         }
     };
     // A 2D arrow from `from` toward `to`, starting a little outside the icon.
@@ -455,22 +482,13 @@ void EditorApp::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) 
         const float len = glm::length(light.direction);
         const glm::vec3 dir = len > 1e-4f ? light.direction / len : glm::vec3(0, -1, 0);
 
-        // The selected light's shape in the world.
-        if (selected && light.type == LightType::Point) {
-            circle3d(light.position, {1, 0, 0}, {0, 1, 0}, light.range, shape);
-            circle3d(light.position, {1, 0, 0}, {0, 0, 1}, light.range, shape);
-            circle3d(light.position, {0, 1, 0}, {0, 0, 1}, light.range, shape);
-        } else if (selected && light.type == LightType::Spot) {
-            // Two axes perpendicular to the spot's direction.
-            const glm::vec3 helper = std::abs(dir.y) < 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
-            const glm::vec3 u = glm::normalize(glm::cross(dir, helper));
-            const glm::vec3 v = glm::cross(dir, u);
-            const float outer = glm::radians(std::clamp(light.outerConeDegrees, 1.0f, 89.0f));
-            const glm::vec3 end = light.position + dir * light.range;
-            const float radius = light.range * std::tan(outer);
-            circle3d(end, u, v, radius, shape);
-            for (const glm::vec3& side : {u, -u, v, -v}) {
-                line3d(light.position, end + side * radius, shape);
+        // The selected light's reach: exactly where the shader's light falls
+        // to zero (see lightReachOutline).
+        if (selected) {
+            for (const Polyline& line : lightReachOutline(light, camera.position)) {
+                for (size_t p = 1; p < line.size(); ++p) {
+                    line3d(line[p - 1], line[p], shape);
+                }
             }
         }
 
@@ -541,7 +559,7 @@ void EditorApp::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) 
     ImGui::EndTooltip();
 }
 
-void EditorApp::drawHierarchy() {
+void EditorLayer::drawHierarchy() {
     if (ImGui::Begin(kHierarchy, &m_showHierarchy)) {
         if (ImGui::TreeNodeEx("Scene", ImGuiTreeNodeFlags_DefaultOpen)) {
             for (int i = 0; i < static_cast<int>(m_scene.objects.size()); ++i) {
@@ -611,7 +629,7 @@ void EditorApp::drawHierarchy() {
     ImGui::End();
 }
 
-void EditorApp::drawInspector() {
+void EditorLayer::drawInspector() {
     if (!ImGui::Begin(kInspector, &m_showInspector)) {
         ImGui::End();
         return;
@@ -656,7 +674,7 @@ void EditorApp::drawInspector() {
     ImGui::End();
 }
 
-void EditorApp::drawLightInspector(Light& light) {
+void EditorLayer::drawLightInspector(Light& light) {
     ImGui::SeparatorText(light.name.c_str());
     ImGui::Checkbox("Enabled", &light.enabled);
 
@@ -722,7 +740,7 @@ void EditorApp::drawLightInspector(Light& light) {
     }
 }
 
-void EditorApp::drawConsole() {
+void EditorLayer::drawConsole() {
     if (ImGui::Begin(kConsole, &m_showConsole)) {
         if (ImGui::Button("Clear")) {
             log::clearRecent();
@@ -746,9 +764,9 @@ void EditorApp::drawConsole() {
     ImGui::End();
 }
 
-void EditorApp::drawStats(const FrameContext& frame) {
+void EditorLayer::drawStats(const FrameContext& frame) {
     if (ImGui::Begin(kStats, &m_showStats)) {
-        ImGui::Text("GPU: %s", vulkan().deviceName.c_str());
+        ImGui::Text("GPU: %s", app().vulkan().deviceName.c_str());
         ImGui::Text("FPS: %.0f (%.2f ms)", m_fpsSmoothed, m_fpsSmoothed > 0 ? 1000.0f / m_fpsSmoothed : 0.0f);
         ImGui::Text("Frame: %llu", static_cast<unsigned long long>(frame.frameNumber));
         ImGui::Text("Draw calls: %zu", m_drawList.size());

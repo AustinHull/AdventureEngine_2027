@@ -21,3 +21,4 @@ editor_layout.ini
 *.png
 !docs/**/*.png
 !samples/**/*.png
+!tests/golden/*.png

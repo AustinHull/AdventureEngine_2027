@@ -71,6 +71,33 @@ The editor still compiles in this build, but it can't open a window.
 | `headless` | Linux CI or servers without window-system headers. |
 | `vs2022` | Visual Studio solution (Debug and Release configurations). |
 
+## Tests
+
+```bash
+ctest --test-dir build/debug --output-on-failure          # everything
+ctest --test-dir build/debug --output-on-failure -LE gpu  # skip the ones that need a GPU
+ctest --test-dir build/debug -R Input                     # only tests whose name matches
+```
+
+`ae_tests` can also run directly (`build/debug/bin/ae_tests`), which takes doctest's options such as `--test-case="*KTX2*"`.
+
+The golden-image test renders the demo scene and compares it with `tests/golden/scene.png`. If you change how the scene looks on purpose, render a new golden image with lavapipe (what CI uses) and check it before committing:
+
+```bash
+VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --frames 30 --screenshot tests/golden/scene.png
+```
+
+Tests are built by default. Turn them off with `-DAE_BUILD_TESTS=OFF`.
+
+## Profiling with Tracy
+
+```bash
+cmake --preset release -DAE_PROFILING=ON
+cmake --build --preset release
+```
+
+Then run the editor or runtime and connect the **Tracy profiler** to it. Use the same version that `cmake/Dependencies.cmake` pins (v0.15.1): download a release from <https://github.com/wolfpld/tracy/releases> on Windows, or build `profiler/` from the Tracy source on Linux. The client only collects data while a profiler is connected, so a profiling build is safe to leave running. Profile release builds: debug builds are much slower and give a misleading picture.
+
 ## Validation layers
 
 Debug builds turn on `VK_LAYER_KHRONOS_validation` when it is installed. It is the single most useful Vulkan debugging tool: it checks every API call and prints errors to the console (and the editor's Console panel). If it is missing, the engine logs a warning and keeps running without it.
@@ -80,7 +107,7 @@ Command-line overrides for both programs: `--validation` and `--no-validation`.
 ## Recommended tools
 
 - **RenderDoc** (<https://renderdoc.org>): frame capture and inspection. Launch AdventureEditor or AdventureRuntime from it.
-- **Tracy** (<https://github.com/wolfpld/tracy>): CPU/GPU profiler. It will be integrated in a later milestone.
+- **Tracy** (<https://github.com/wolfpld/tracy>): frame profiler; see [Profiling with Tracy](#profiling-with-tracy).
 - **Vulkan Configurator (vkconfig)**: ships with the SDK. Toggles layers and synchronization validation without code changes.
 - **clangd** or **Visual Studio IntelliSense**: CMake exports `compile_commands.json` for clangd.
 

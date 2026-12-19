@@ -28,12 +28,14 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Directional, point and spot lights (up to 16), shown as clickable icons in the editor Viewport with their range and cone, and added, retyped and edited in the Hierarchy and Inspector
 - [x] Per-frame deletion queue: viewport resize and shader reload no longer stall the GPU
 
-## 3. Engine structure
+## 3. Engine structure ✅
 
-- [ ] Input abstraction (keyboard, mouse, gamepad via SDL3)
-- [ ] Layer/system update order, fixed timestep for gameplay
-- [ ] Tracy profiler integration
-- [ ] Unit tests (doctest or Catch2) plus image-comparison tests from headless screenshots in CI
+- [x] Input abstraction (keyboard, mouse, gamepad via SDL3): held / pressed / released per frame, dead zones, the fly camera works with a gamepad
+- [x] Layers: programs push layers onto the `Application` (events top-down with consumption; updates and rendering bottom-up); the editor and runtime are each a layer
+- [x] Fixed timestep for gameplay (`onFixedUpdate` at 60 Hz, capped catch-up); headless runs are frame-exact
+- [x] Tracy profiler integration (CPU zones, opt-in with `-DAE_PROFILING=ON`)
+- [x] Unit tests with doctest, run by ctest on Linux and Windows CI
+- [x] Golden-image test: headless render compared with `tests/golden/scene.png` on lavapipe in CI
 
 ## 4. 2D renderer
 
@@ -77,6 +79,7 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [ ] Clustered lighting for hundreds of lights (today: 16 in a uniform array)
 - [ ] HDR target plus tonemapping, bloom
 - [ ] **Render graph** with automatic barriers
+- [ ] GPU timings in Tracy (Vulkan timestamp queries)
 - [ ] Physics: Jolt (3D), Box2D (2D)
 
 ## 10. Packaging

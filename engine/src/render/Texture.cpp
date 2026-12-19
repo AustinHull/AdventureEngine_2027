@@ -1,6 +1,7 @@
 #include "adventure/render/Texture.h"
 
 #include "adventure/core/Log.h"
+#include "adventure/core/Profile.h"
 #include "adventure/render/Buffer.h"
 #include "adventure/render/Ktx2.h"
 #include "adventure/render/VkUtils.h"
@@ -221,6 +222,7 @@ bool Texture::createFromKtx2(VulkanContext& ctx, const ktx2::Image& ktx) {
 }
 
 bool Texture::loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb) {
+    AE_PROFILE_FUNCTION();
     if (path.extension() == ".ktx2") {
         ktx2::Image ktx;
         std::string error;

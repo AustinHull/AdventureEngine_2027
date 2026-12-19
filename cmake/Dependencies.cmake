@@ -105,6 +105,34 @@ if(AE_BUILD_EDITOR)
     target_link_libraries(ae_imgui PUBLIC SDL3::SDL3-static volk::volk_headers)
 endif()
 
+# --- Tracy: frame profiler (optional) ---------------------------------------
+# Only fetched with -DAE_PROFILING=ON. Connect the Tracy profiler GUI of the
+# same version to a running program to see where each frame's time goes.
+if(AE_PROFILING)
+    set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+    # Only collect data while a profiler is connected, so a profiling build
+    # can run for hours without its memory growing.
+    set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(tracy
+        GIT_REPOSITORY https://github.com/wolfpld/tracy.git
+        GIT_TAG        v0.15.1
+        GIT_SHALLOW    TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(tracy)
+endif()
+
+# --- doctest: unit tests (only when tests are built) -------------------------
+if(AE_BUILD_TESTS)
+    set(DOCTEST_WITH_TESTS OFF CACHE BOOL "" FORCE)
+    set(DOCTEST_NO_INSTALL ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(doctest
+        GIT_REPOSITORY https://github.com/doctest/doctest.git
+        GIT_TAG        v2.5.3
+        GIT_SHALLOW    TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(doctest)
+endif()
+
 # --- Shader compiler ---------------------------------------------------------
 # Prefer glslc / glslangValidator from an installed Vulkan SDK. If neither is
 # found, build glslangValidator from source so the build still works out of the box.

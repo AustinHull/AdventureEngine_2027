@@ -1,6 +1,7 @@
 #include "ImGuiLayer.h"
 
 #include <adventure/core/Log.h>
+#include <adventure/core/Profile.h>
 #include <adventure/platform/Window.h>
 #include <adventure/render/Swapchain.h>
 #include <adventure/render/VkUtils.h>
@@ -136,6 +137,7 @@ void ImGuiLayer::endFrame() {
 }
 
 void ImGuiLayer::render(VkCommandBuffer cmd, VkImageView target, VkExtent2D extent) {
+    AE_PROFILE_FUNCTION();
     VkRenderingAttachmentInfo color{
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView = target,

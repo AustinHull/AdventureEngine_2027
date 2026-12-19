@@ -7,7 +7,7 @@ Thanks for helping build AdventureEngine_2027!
 1. Open an issue first for anything larger than a bug fix, so the design can be discussed.
 2. Fork, then branch from `main` (`feature/sprite-batcher`, `fix/swapchain-resize`).
 3. Keep pull requests focused: one feature or fix each.
-4. CI must pass on Linux and Windows. Warnings are errors in CI.
+4. CI must pass on Linux and Windows. Warnings are errors in CI. Run `ctest --test-dir build/debug --output-on-failure` before pushing, and add tests for new code that doesn't need a GPU.
 5. Debug builds must run **validation-clean**: no `[vulkan]` errors in the log.
 
 ## Code style
