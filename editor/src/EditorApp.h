@@ -9,6 +9,8 @@
 #include <adventure/render/RenderTarget.h>
 #include <adventure/scene/DemoScene.h>
 
+#include <imgui.h>
+
 #include <filesystem>
 #include <memory>
 #include <vector>
@@ -38,6 +40,7 @@ private:
     void drawMenuBar();
     void drawToolbar();
     void drawViewport();
+    void drawLightIcon(const ImVec2& imageMin, const ImVec2& imageSize);
     void drawHierarchy();
     void drawInspector();
     void drawConsole();
@@ -76,6 +79,7 @@ private:
     bool m_showConsole = true;
     bool m_showStats = true;
     bool m_showDemo = false;
+    bool m_showLightIcon = true;
     bool m_resetLayout = false;
     bool m_autoScrollConsole = true;
     float m_fpsSmoothed = 0.0f;

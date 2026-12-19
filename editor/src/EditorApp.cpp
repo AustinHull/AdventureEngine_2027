@@ -9,8 +9,14 @@
 #include <imgui.h>
 #include <imgui_internal.h>  // DockBuilder API for the default layout
 
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <string>
 
 namespace ae::editor {
@@ -276,6 +282,7 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(kConsole, nullptr, &m_showConsole);
         ImGui::MenuItem(kStats, nullptr, &m_showStats);
         ImGui::Separator();
+        ImGui::MenuItem("Light Icon", nullptr, &m_showLightIcon);
         ImGui::MenuItem("ImGui Demo", nullptr, &m_showDemo);
         if (ImGui::MenuItem("Reset Layout")) {
             m_resetLayout = true;
@@ -331,6 +338,9 @@ void EditorApp::drawViewport() {
         if (m_viewportTexture != VK_NULL_HANDLE) {
             ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_viewportTexture)), avail);
             m_viewportHovered = ImGui::IsItemHovered();
+            if (m_showLightIcon) {
+                drawLightIcon(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
+            }
         }
 
         ImGui::SetCursorPos(ImVec2(origin.x + 10, origin.y + 8));
@@ -345,6 +355,95 @@ void EditorApp::drawViewport() {
     }
     ImGui::End();
     ImGui::PopStyleVar();
+}
+
+// Draws the directional light as a sun icon at lightIconPosition, with an
+// arrow showing the way the light travels. It's a 2D overlay on top of the
+// viewport image: we project the 3D points to pixels with the same matrices
+// the scene was rendered with, so the icon stays put as the camera moves.
+// It is always drawn on top (not hidden behind objects), like editor icons
+// in most engines, so the light can be found from anywhere.
+void EditorApp::drawLightIcon(const ImVec2& imageMin, const ImVec2& imageSize) {
+    if (imageSize.x < 1.0f || imageSize.y < 1.0f) {
+        return;
+    }
+    const FlyCamera& camera = m_scene.camera;
+    const glm::mat4 viewProj = camera.projection(imageSize.x / imageSize.y) * camera.view();
+
+    // World position -> viewport pixels. Returns false if the point is behind
+    // the camera. (The projection already flips Y for Vulkan, so NDC +Y is
+    // down, the same way as screen pixels.)
+    auto toScreen = [&](const glm::vec3& world, ImVec2& out) {
+        const glm::vec4 clip = viewProj * glm::vec4(world, 1.0f);
+        if (clip.w <= camera.nearPlane) {
+            return false;
+        }
+        const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+        out = ImVec2(imageMin.x + (ndc.x * 0.5f + 0.5f) * imageSize.x, imageMin.y + (ndc.y * 0.5f + 0.5f) * imageSize.y);
+        return true;
+    };
+
+    const glm::vec3 origin = m_scene.lightIconPosition;
+    ImVec2 center;
+    if (!toScreen(origin, center)) {
+        return;
+    }
+
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
+
+    const glm::vec3 c = glm::clamp(m_scene.lightColor, 0.0f, 1.0f);
+    const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f));
+    const ImU32 ink = IM_COL32(255, 200, 40, 255);
+    const ImU32 shadow = IM_COL32(0, 0, 0, 160);
+
+    // Direction arrow: from the icon along lightDirection, 2 world units long.
+    const float len = glm::length(m_scene.lightDirection);
+    if (len > 1e-4f) {
+        ImVec2 tip;
+        if (toScreen(origin + m_scene.lightDirection / len * 2.0f, tip)) {
+            const ImVec2 d(tip.x - center.x, tip.y - center.y);
+            const float pixels = std::sqrt(d.x * d.x + d.y * d.y);
+            if (pixels > 20.0f) {  // skip when it points almost straight at or away from the camera
+                const ImVec2 u(d.x / pixels, d.y / pixels);
+                const ImVec2 start(center.x + u.x * 16.0f, center.y + u.y * 16.0f);
+                const ImVec2 left(tip.x - u.x * 10.0f - u.y * 6.0f, tip.y - u.y * 10.0f + u.x * 6.0f);
+                const ImVec2 right(tip.x - u.x * 10.0f + u.y * 6.0f, tip.y - u.y * 10.0f - u.x * 6.0f);
+                draw->AddLine(start, tip, shadow, 4.0f);
+                draw->AddLine(start, tip, ink, 2.0f);
+                draw->AddTriangleFilled(tip, left, right, ink);
+            }
+        }
+    }
+
+    // Sun: a disc in the light's color with eight rays.
+    constexpr float kRadius = 8.0f;
+    for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * (3.14159265f / 4.0f);
+        const ImVec2 dir(std::cos(a), std::sin(a));
+        const ImVec2 p0(center.x + dir.x * (kRadius + 3.0f), center.y + dir.y * (kRadius + 3.0f));
+        const ImVec2 p1(center.x + dir.x * (kRadius + 8.0f), center.y + dir.y * (kRadius + 8.0f));
+        draw->AddLine(p0, p1, shadow, 4.0f);
+        draw->AddLine(p0, p1, ink, 2.0f);
+    }
+    draw->AddCircleFilled(center, kRadius + 1.5f, shadow);
+    draw->AddCircleFilled(center, kRadius, fill);
+    draw->AddCircle(center, kRadius, ink, 0, 2.0f);
+    draw->PopClipRect();
+
+    // Hovering the icon shows exactly where it is and where it points.
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const float mx = mouse.x - center.x;
+    const float my = mouse.y - center.y;
+    if (m_viewportHovered && !m_cameraLooking && mx * mx + my * my <= 18.0f * 18.0f) {
+        ImGui::BeginTooltip();
+        ImGui::TextUnformatted("Directional light");
+        ImGui::Text("Icon at   %.2f, %.2f, %.2f", origin.x, origin.y, origin.z);
+        ImGui::Text("Direction %.2f, %.2f, %.2f", m_scene.lightDirection.x, m_scene.lightDirection.y,
+                    m_scene.lightDirection.z);
+        ImGui::TextDisabled("Lights the whole scene from its direction;\nthe icon's position doesn't change the lighting.");
+        ImGui::EndTooltip();
+    }
 }
 
 void EditorApp::drawHierarchy() {
@@ -402,6 +501,9 @@ void EditorApp::drawInspector() {
 
     ImGui::SeparatorText("Lighting");
     ImGui::DragFloat3("Light direction", &m_scene.lightDirection.x, 0.01f, -1.0f, 1.0f);
+    ImGui::DragFloat3("Icon position", &m_scene.lightIconPosition.x, 0.05f);
+    ImGui::SetItemTooltip("Where the viewport shows the light. A directional light has no real position,\n"
+                          "so moving this doesn't change the lighting.");
     ImGui::ColorEdit3("Light color", &m_scene.lightColor.x);
     ImGui::SliderFloat("Ambient", &m_scene.ambient, 0.0f, 1.0f);
     ImGui::ColorEdit3("Clear color", &m_scene.clearColor.x);
