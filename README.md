@@ -9,7 +9,7 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–2 of 11 complete.** The renderer draws lit, textured, depth-tested meshes (vertex/index buffers, bindless textures, mipmapped PNG and block-compressed KTX2 textures, a per-frame deletion queue) into an offscreen target. The runtime presents it; the editor shows it in a Viewport you can fly through, with a Scene Hierarchy, an Inspector for transforms, tint and textures, a Content Browser, a Console, Stats, Play/Pause/Stop, and shader hot-reload. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: milestones 1–2 of 11 complete.** The renderer draws lit, textured, depth-tested meshes (vertex/index buffers, bindless textures, mipmapped PNG and block-compressed KTX2 textures, a per-frame deletion queue) into an offscreen target. The runtime presents it; the editor shows it in a Viewport you can fly through, with a Scene Hierarchy, an Inspector for transforms, tint, textures and lights (directional, point and spot, each shown as an icon in the Viewport), a Content Browser, a Console, Stats, Play/Pause/Stop, and shader hot-reload. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 **Controls (editor Viewport and runtime):** hold the right mouse button to look; WASD to move, Q/E down/up, Shift to go faster.
 

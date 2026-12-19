@@ -80,10 +80,12 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 
 | Data | Mechanism | Changes |
 |---|---|---|
-| View-projection, camera position, light | Uniform buffer in **set 0** (one per frame in flight) | Once per frame |
+| View-projection, camera position, ambient, up to 16 lights | Uniform buffer in **set 0** (one per frame in flight) | Once per frame |
 | Every texture | Bindless array in **set 1**, bound once per pass | When textures load |
 | Which texture to use | Index in push constants | Per draw |
 | Model matrix, tint | **Push constants** | Per draw |
+
+**Lights.** `render/Light.h` defines directional, point and spot lights. Each frame `MeshPass` packs the enabled ones (up to `MeshPass::kMaxLights` = 16) into a fixed-size array in the set 0 uniform buffer, and `mesh.frag` loops over them. A directional light lights everything from one direction. Point and spot lights fade with inverse-square distance, smoothly cut to zero at their range; spot lights also fade between an inner and outer cone angle. In the editor, a directional light's `position` is only where its icon is drawn. Hundreds of lights need clustered or tiled lighting, which is milestone 9.
 
 Shaders live in `shaders/` and compile to `bin/shaders/*.spv` at build time. `MeshPass` watches those `.spv` files and rebuilds its pipeline when they change, keeping the old one if the new shaders fail. The editor also watches the GLSL sources and reruns the `ae_shaders` build target when you save, so editing a shader updates the viewport in about a second.
 

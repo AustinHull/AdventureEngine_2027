@@ -40,7 +40,8 @@ private:
     void drawMenuBar();
     void drawToolbar();
     void drawViewport();
-    void drawLightIcon(const ImVec2& imageMin, const ImVec2& imageSize);
+    void drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize);
+    void drawLightInspector(Light& light);
     void drawHierarchy();
     void drawInspector();
     void drawConsole();
@@ -67,7 +68,10 @@ private:
     // Play mode works on the live objects; Stop restores this snapshot.
     PlayState m_playState = PlayState::Editing;
     std::vector<SceneObject> m_editSnapshot;
+    std::vector<Light> m_editLightSnapshot;
+    // What the Inspector shows: an object, a light, or nothing. At most one is >= 0.
     int m_selected = 1;
+    int m_selectedLight = -1;
 
     // Viewport camera: fly while the right mouse button is held over the viewport.
     bool m_viewportHovered = false;
@@ -79,7 +83,7 @@ private:
     bool m_showConsole = true;
     bool m_showStats = true;
     bool m_showDemo = false;
-    bool m_showLightIcon = true;
+    bool m_showLightIcons = true;
     bool m_resetLayout = false;
     bool m_autoScrollConsole = true;
     float m_fpsSmoothed = 0.0f;

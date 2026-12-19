@@ -12,6 +12,7 @@
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/mat4x4.hpp>
+#include <glm/trigonometric.hpp>
 #include <glm/vec2.hpp>
 
 #include <algorithm>
@@ -170,9 +171,14 @@ void EditorApp::openAsset(const std::filesystem::path& path) {
 void EditorApp::setPlayState(PlayState next) {
     if (m_playState == PlayState::Editing && next == PlayState::Playing) {
         m_editSnapshot = m_scene.objects;  // play mode never changes the edited scene
+        m_editLightSnapshot = m_scene.lights;
         log::info("Entering play mode");
     } else if (next == PlayState::Editing && m_playState != PlayState::Editing) {
         m_scene.objects = m_editSnapshot;
+        m_scene.lights = m_editLightSnapshot;
+        if (m_selectedLight >= static_cast<int>(m_scene.lights.size())) {
+            m_selectedLight = -1;  // a light added during play is gone again
+        }
         log::info("Exited play mode; scene restored");
     }
     m_playState = next;
@@ -282,7 +288,7 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(kConsole, nullptr, &m_showConsole);
         ImGui::MenuItem(kStats, nullptr, &m_showStats);
         ImGui::Separator();
-        ImGui::MenuItem("Light Icon", nullptr, &m_showLightIcon);
+        ImGui::MenuItem("Light Icons", nullptr, &m_showLightIcons);
         ImGui::MenuItem("ImGui Demo", nullptr, &m_showDemo);
         if (ImGui::MenuItem("Reset Layout")) {
             m_resetLayout = true;
@@ -338,8 +344,8 @@ void EditorApp::drawViewport() {
         if (m_viewportTexture != VK_NULL_HANDLE) {
             ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_viewportTexture)), avail);
             m_viewportHovered = ImGui::IsItemHovered();
-            if (m_showLightIcon) {
-                drawLightIcon(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
+            if (m_showLightIcons) {
+                drawLightIcons(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
             }
         }
 
@@ -357,13 +363,16 @@ void EditorApp::drawViewport() {
     ImGui::PopStyleVar();
 }
 
-// Draws the directional light as a sun icon at lightIconPosition, with an
-// arrow showing the way the light travels. It's a 2D overlay on top of the
-// viewport image: we project the 3D points to pixels with the same matrices
-// the scene was rendered with, so the icon stays put as the camera moves.
-// It is always drawn on top (not hidden behind objects), like editor icons
-// in most engines, so the light can be found from anywhere.
-void EditorApp::drawLightIcon(const ImVec2& imageMin, const ImVec2& imageSize) {
+// Draws every light as an icon over the viewport image: a sun for directional
+// lights, a bulb for point lights and a bulb with a cone for spot lights. It's
+// a 2D overlay: 3D points are projected to pixels with the same matrices the
+// scene was rendered with, so the icons stay put as the camera moves. Icons
+// are always drawn on top (not hidden behind objects), like editor icons in
+// most engines, so every light can be found from anywhere.
+//
+// The selected light also shows its shape in the world: a point light's range
+// as three circles, a spot light's cone out to its range.
+void EditorApp::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) {
     if (imageSize.x < 1.0f || imageSize.y < 1.0f) {
         return;
     }
@@ -383,67 +392,153 @@ void EditorApp::drawLightIcon(const ImVec2& imageMin, const ImVec2& imageSize) {
         return true;
     };
 
-    const glm::vec3 origin = m_scene.lightIconPosition;
-    ImVec2 center;
-    if (!toScreen(origin, center)) {
-        return;
-    }
-
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
-
-    const glm::vec3 c = glm::clamp(m_scene.lightColor, 0.0f, 1.0f);
-    const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f));
-    const ImU32 ink = IM_COL32(255, 200, 40, 255);
     const ImU32 shadow = IM_COL32(0, 0, 0, 160);
 
-    // Direction arrow: from the icon along lightDirection, 2 world units long.
-    const float len = glm::length(m_scene.lightDirection);
-    if (len > 1e-4f) {
-        ImVec2 tip;
-        if (toScreen(origin + m_scene.lightDirection / len * 2.0f, tip)) {
-            const ImVec2 d(tip.x - center.x, tip.y - center.y);
-            const float pixels = std::sqrt(d.x * d.x + d.y * d.y);
-            if (pixels > 20.0f) {  // skip when it points almost straight at or away from the camera
-                const ImVec2 u(d.x / pixels, d.y / pixels);
-                const ImVec2 start(center.x + u.x * 16.0f, center.y + u.y * 16.0f);
-                const ImVec2 left(tip.x - u.x * 10.0f - u.y * 6.0f, tip.y - u.y * 10.0f + u.x * 6.0f);
-                const ImVec2 right(tip.x - u.x * 10.0f + u.y * 6.0f, tip.y - u.y * 10.0f - u.x * 6.0f);
-                draw->AddLine(start, tip, shadow, 4.0f);
-                draw->AddLine(start, tip, ink, 2.0f);
-                draw->AddTriangleFilled(tip, left, right, ink);
+    // A 3D line, skipped if either end is behind the camera.
+    auto line3d = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color) {
+        ImVec2 pa;
+        ImVec2 pb;
+        if (toScreen(a, pa) && toScreen(b, pb)) {
+            draw->AddLine(pa, pb, color, 1.5f);
+        }
+    };
+    // A 3D circle around `center` in the plane spanned by unit vectors u and v.
+    auto circle3d = [&](const glm::vec3& center, const glm::vec3& u, const glm::vec3& v, float radius, ImU32 color) {
+        constexpr int kSegments = 48;
+        glm::vec3 prev = center + u * radius;
+        for (int i = 1; i <= kSegments; ++i) {
+            const float a = static_cast<float>(i) / kSegments * 6.2831853f;
+            const glm::vec3 next = center + (u * std::cos(a) + v * std::sin(a)) * radius;
+            line3d(prev, next, color);
+            prev = next;
+        }
+    };
+    // A 2D arrow from `from` toward `to`, starting a little outside the icon.
+    auto arrow2d = [&](const ImVec2& from, const ImVec2& to, ImU32 color) {
+        const ImVec2 d(to.x - from.x, to.y - from.y);
+        const float pixels = std::sqrt(d.x * d.x + d.y * d.y);
+        if (pixels < 20.0f) {
+            return;  // pointing almost straight at or away from the camera
+        }
+        const ImVec2 u(d.x / pixels, d.y / pixels);
+        const ImVec2 start(from.x + u.x * 16.0f, from.y + u.y * 16.0f);
+        const ImVec2 left(to.x - u.x * 10.0f - u.y * 6.0f, to.y - u.y * 10.0f + u.x * 6.0f);
+        const ImVec2 right(to.x - u.x * 10.0f + u.y * 6.0f, to.y - u.y * 10.0f - u.x * 6.0f);
+        draw->AddLine(start, to, shadow, 4.0f);
+        draw->AddLine(start, to, color, 2.0f);
+        draw->AddTriangleFilled(to, left, right, color);
+    };
+
+    draw->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
+
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool canPoint = m_viewportHovered && !m_cameraLooking;
+    int hovered = -1;
+    float hoveredDist2 = 18.0f * 18.0f;
+
+    for (int i = 0; i < static_cast<int>(m_scene.lights.size()); ++i) {
+        const Light& light = m_scene.lights[static_cast<size_t>(i)];
+        ImVec2 center;
+        if (!toScreen(light.position, center)) {
+            continue;
+        }
+        const bool selected = i == m_selectedLight;
+        const glm::vec3 c = glm::clamp(light.color, 0.0f, 1.0f);
+        const ImU32 fill = light.enabled ? ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f))
+                                         : IM_COL32(90, 90, 90, 255);
+        const ImU32 ink = !light.enabled ? IM_COL32(150, 150, 150, 255)
+                          : selected     ? IM_COL32(255, 255, 255, 255)
+                                         : IM_COL32(255, 200, 40, 255);
+        const ImU32 shape = light.enabled ? IM_COL32(255, 200, 40, 170) : IM_COL32(150, 150, 150, 120);
+
+        const float len = glm::length(light.direction);
+        const glm::vec3 dir = len > 1e-4f ? light.direction / len : glm::vec3(0, -1, 0);
+
+        // The selected light's shape in the world.
+        if (selected && light.type == LightType::Point) {
+            circle3d(light.position, {1, 0, 0}, {0, 1, 0}, light.range, shape);
+            circle3d(light.position, {1, 0, 0}, {0, 0, 1}, light.range, shape);
+            circle3d(light.position, {0, 1, 0}, {0, 0, 1}, light.range, shape);
+        } else if (selected && light.type == LightType::Spot) {
+            // Two axes perpendicular to the spot's direction.
+            const glm::vec3 helper = std::abs(dir.y) < 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+            const glm::vec3 u = glm::normalize(glm::cross(dir, helper));
+            const glm::vec3 v = glm::cross(dir, u);
+            const float outer = glm::radians(std::clamp(light.outerConeDegrees, 1.0f, 89.0f));
+            const glm::vec3 end = light.position + dir * light.range;
+            const float radius = light.range * std::tan(outer);
+            circle3d(end, u, v, radius, shape);
+            for (const glm::vec3& side : {u, -u, v, -v}) {
+                line3d(light.position, end + side * radius, shape);
             }
         }
-    }
 
-    // Sun: a disc in the light's color with eight rays.
-    constexpr float kRadius = 8.0f;
-    for (int i = 0; i < 8; ++i) {
-        const float a = static_cast<float>(i) * (3.14159265f / 4.0f);
-        const ImVec2 dir(std::cos(a), std::sin(a));
-        const ImVec2 p0(center.x + dir.x * (kRadius + 3.0f), center.y + dir.y * (kRadius + 3.0f));
-        const ImVec2 p1(center.x + dir.x * (kRadius + 8.0f), center.y + dir.y * (kRadius + 8.0f));
-        draw->AddLine(p0, p1, shadow, 4.0f);
-        draw->AddLine(p0, p1, ink, 2.0f);
+        // Directional and spot lights point somewhere: show it with an arrow.
+        if (light.type != LightType::Point) {
+            ImVec2 tip;
+            if (toScreen(light.position + dir * 2.0f, tip)) {
+                arrow2d(center, tip, ink);
+            }
+        }
+
+        constexpr float kRadius = 8.0f;
+        if (light.type == LightType::Directional) {
+            // Sun: a disc with eight rays.
+            for (int r = 0; r < 8; ++r) {
+                const float a = static_cast<float>(r) * (3.14159265f / 4.0f);
+                const ImVec2 d(std::cos(a), std::sin(a));
+                const ImVec2 p0(center.x + d.x * (kRadius + 3.0f), center.y + d.y * (kRadius + 3.0f));
+                const ImVec2 p1(center.x + d.x * (kRadius + 8.0f), center.y + d.y * (kRadius + 8.0f));
+                draw->AddLine(p0, p1, shadow, 4.0f);
+                draw->AddLine(p0, p1, ink, 2.0f);
+            }
+        } else {
+            // Bulb: a disc with a soft glow ring around it.
+            draw->AddCircle(center, kRadius + 6.0f, shadow, 0, 4.0f);
+            draw->AddCircle(center, kRadius + 6.0f, ink, 0, 1.5f);
+        }
+        draw->AddCircleFilled(center, kRadius + 1.5f, shadow);
+        draw->AddCircleFilled(center, kRadius, fill);
+        draw->AddCircle(center, kRadius, ink, 0, 2.0f);
+        if (light.type == LightType::Spot) {
+            // A small cone mark inside the bulb tells spot from point at a glance.
+            draw->AddTriangleFilled(ImVec2(center.x, center.y - 4.0f), ImVec2(center.x - 4.5f, center.y + 4.0f),
+                                    ImVec2(center.x + 4.5f, center.y + 4.0f), ink);
+        }
+
+        const float mx = mouse.x - center.x;
+        const float my = mouse.y - center.y;
+        if (canPoint && mx * mx + my * my <= hoveredDist2) {
+            hovered = i;
+            hoveredDist2 = mx * mx + my * my;
+        }
     }
-    draw->AddCircleFilled(center, kRadius + 1.5f, shadow);
-    draw->AddCircleFilled(center, kRadius, fill);
-    draw->AddCircle(center, kRadius, ink, 0, 2.0f);
     draw->PopClipRect();
 
-    // Hovering the icon shows exactly where it is and where it points.
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const float mx = mouse.x - center.x;
-    const float my = mouse.y - center.y;
-    if (m_viewportHovered && !m_cameraLooking && mx * mx + my * my <= 18.0f * 18.0f) {
-        ImGui::BeginTooltip();
-        ImGui::TextUnformatted("Directional light");
-        ImGui::Text("Icon at   %.2f, %.2f, %.2f", origin.x, origin.y, origin.z);
-        ImGui::Text("Direction %.2f, %.2f, %.2f", m_scene.lightDirection.x, m_scene.lightDirection.y,
-                    m_scene.lightDirection.z);
-        ImGui::TextDisabled("Lights the whole scene from its direction;\nthe icon's position doesn't change the lighting.");
-        ImGui::EndTooltip();
+    if (hovered < 0) {
+        return;
     }
+    // Click an icon to select that light; hover to see exactly where it is.
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        m_selectedLight = hovered;
+        m_selected = -1;
+    }
+    const Light& light = m_scene.lights[static_cast<size_t>(hovered)];
+    ImGui::BeginTooltip();
+    ImGui::Text("%s  (%s light%s)", light.name.c_str(), lightTypeName(light.type), light.enabled ? "" : ", off");
+    ImGui::Text("%s %.2f, %.2f, %.2f", light.type == LightType::Directional ? "Icon at " : "Position", light.position.x,
+                light.position.y, light.position.z);
+    if (light.type != LightType::Point) {
+        ImGui::Text("Direction %.2f, %.2f, %.2f", light.direction.x, light.direction.y, light.direction.z);
+    }
+    if (light.type == LightType::Directional) {
+        ImGui::TextDisabled("Lights the whole scene from its direction;\nthe icon's position doesn't change the lighting.");
+    } else {
+        ImGui::Text("Range     %.1f", light.range);
+    }
+    ImGui::TextDisabled("Click to select");
+    ImGui::EndTooltip();
 }
 
 void EditorApp::drawHierarchy() {
@@ -459,9 +554,56 @@ void EditorApp::drawHierarchy() {
                                   m_scene.objects[static_cast<size_t>(i)].name.c_str());
                 if (ImGui::IsItemClicked()) {
                     m_selected = i;
+                    m_selectedLight = -1;
                 }
             }
             ImGui::TreePop();
+        }
+
+        if (ImGui::TreeNodeEx("Lights", ImGuiTreeNodeFlags_DefaultOpen)) {
+            for (int i = 0; i < static_cast<int>(m_scene.lights.size()); ++i) {
+                const Light& light = m_scene.lights[static_cast<size_t>(i)];
+                ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
+                                           ImGuiTreeNodeFlags_SpanAvailWidth;
+                if (i == m_selectedLight) {
+                    flags |= ImGuiTreeNodeFlags_Selected;
+                }
+                ImGui::BeginDisabled(!light.enabled);  // greyed out when switched off (still clickable below)
+                ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(1000 + i)), flags, "%s",
+                                  light.name.c_str());
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
+                    ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    m_selectedLight = i;
+                    m_selected = -1;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", lightTypeName(light.type));
+            }
+            ImGui::TreePop();
+        }
+
+        // New lights go a few units in front of the camera, where you can see them.
+        const bool full = m_scene.lights.size() >= MeshPass::kMaxLights;
+        ImGui::BeginDisabled(full);
+        if (ImGui::Button("Add Light")) {
+            ImGui::OpenPopup("AddLight");
+        }
+        ImGui::EndDisabled();
+        if (full) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%u max)", MeshPass::kMaxLights);
+        }
+        if (ImGui::BeginPopup("AddLight")) {
+            for (LightType type : {LightType::Directional, LightType::Point, LightType::Spot}) {
+                if (ImGui::MenuItem(lightTypeName(type))) {
+                    const glm::vec3 where = m_scene.camera.position + m_scene.camera.forward() * 4.0f;
+                    m_scene.lights.push_back(Light::make(type, where));
+                    m_selectedLight = static_cast<int>(m_scene.lights.size()) - 1;
+                    m_selected = -1;
+                }
+            }
+            ImGui::EndPopup();
         }
         ImGui::Spacing();
         ImGui::TextDisabled("Full entities and scene files: milestone 6.");
@@ -495,16 +637,13 @@ void EditorApp::drawInspector() {
             ImGui::EndCombo();
         }
         ImGui::TextDisabled("Tip: double-click an image in the Content Browser to apply it.");
+    } else if (m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size())) {
+        drawLightInspector(m_scene.lights[static_cast<size_t>(m_selectedLight)]);
     } else {
-        ImGui::TextDisabled("Select an object in the Scene Hierarchy.");
+        ImGui::TextDisabled("Select an object or light in the Scene Hierarchy,\nor click a light's icon in the Viewport.");
     }
 
-    ImGui::SeparatorText("Lighting");
-    ImGui::DragFloat3("Light direction", &m_scene.lightDirection.x, 0.01f, -1.0f, 1.0f);
-    ImGui::DragFloat3("Icon position", &m_scene.lightIconPosition.x, 0.05f);
-    ImGui::SetItemTooltip("Where the viewport shows the light. A directional light has no real position,\n"
-                          "so moving this doesn't change the lighting.");
-    ImGui::ColorEdit3("Light color", &m_scene.lightColor.x);
+    ImGui::SeparatorText("Environment");
     ImGui::SliderFloat("Ambient", &m_scene.ambient, 0.0f, 1.0f);
     ImGui::ColorEdit3("Clear color", &m_scene.clearColor.x);
 
@@ -515,6 +654,72 @@ void EditorApp::drawInspector() {
                 m_scene.camera.position.z);
 
     ImGui::End();
+}
+
+void EditorApp::drawLightInspector(Light& light) {
+    ImGui::SeparatorText(light.name.c_str());
+    ImGui::Checkbox("Enabled", &light.enabled);
+
+    if (ImGui::BeginCombo("Type", lightTypeName(light.type))) {
+        for (LightType type : {LightType::Directional, LightType::Point, LightType::Spot}) {
+            if (ImGui::Selectable(lightTypeName(type), type == light.type) && type != light.type) {
+                // Keep where it is and its color, but take the new type's
+                // brightness and shape: a sun's intensity of 1 is far too dim
+                // for a bulb, which fades with distance.
+                Light fresh = Light::make(type, light.position);
+                fresh.color = light.color;
+                fresh.enabled = light.enabled;
+                if (type != LightType::Point && light.type != LightType::Point) {
+                    fresh.direction = light.direction;
+                }
+                light = fresh;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    switch (light.type) {
+        case LightType::Directional:
+            ImGui::TextDisabled("Parallel light from one direction, like the sun.");
+            break;
+        case LightType::Point:
+            ImGui::TextDisabled("Shines every way from a point, like a bulb.");
+            break;
+        case LightType::Spot:
+            ImGui::TextDisabled("Shines in a cone, like a flashlight.");
+            break;
+    }
+
+    ImGui::ColorEdit3("Color", &light.color.x);
+    ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 100.0f, "%.2f");
+
+    if (light.type == LightType::Directional) {
+        ImGui::DragFloat3("Icon position", &light.position.x, 0.05f);
+        ImGui::SetItemTooltip("Where the Viewport shows the light. A directional light has no real position,\n"
+                              "so moving this doesn't change the lighting.");
+    } else {
+        ImGui::DragFloat3("Position", &light.position.x, 0.05f);
+    }
+    if (light.type != LightType::Point) {
+        ImGui::DragFloat3("Direction", &light.direction.x, 0.01f, -1.0f, 1.0f);
+        ImGui::SetItemTooltip("The way the light travels. Only its direction matters, not its length.");
+    }
+    if (light.type != LightType::Directional) {
+        ImGui::DragFloat("Range", &light.range, 0.05f, 0.1f, 200.0f, "%.1f");
+        ImGui::SetItemTooltip("The light fades to nothing at this distance.");
+    }
+    if (light.type == LightType::Spot) {
+        ImGui::DragFloat("Inner angle", &light.innerConeDegrees, 0.2f, 0.0f, 89.0f, "%.1f deg");
+        ImGui::SetItemTooltip("Full brightness inside this angle from the center of the cone.");
+        ImGui::DragFloat("Outer angle", &light.outerConeDegrees, 0.2f, 1.0f, 89.0f, "%.1f deg");
+        ImGui::SetItemTooltip("The light fades out between the inner and outer angles.");
+        light.innerConeDegrees = std::min(light.innerConeDegrees, light.outerConeDegrees);
+    }
+
+    ImGui::Spacing();
+    if (ImGui::Button("Delete Light")) {
+        m_scene.lights.erase(m_scene.lights.begin() + m_selectedLight);
+        m_selectedLight = -1;
+    }
 }
 
 void EditorApp::drawConsole() {

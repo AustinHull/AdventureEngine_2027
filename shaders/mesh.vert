@@ -1,11 +1,11 @@
 #version 450
 
-// set 0: per-frame data. Must match SceneUniforms in engine/src/render/MeshPass.cpp.
+// set 0: per-frame data (SceneUniforms in engine/src/render/MeshPass.cpp).
+// The vertex shader only needs the start of it; the lights that follow are
+// declared in mesh.frag. A stage may declare just a prefix of a block.
 layout(set = 0, binding = 0) uniform Scene {
     mat4 viewProjection;
     vec4 cameraPosition;
-    vec4 lightDirection;
-    vec4 lightColor;  // rgb = color, a = ambient
 } scene;
 
 // Per-draw data. Must match PushConstants in MeshPass.cpp.

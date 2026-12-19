@@ -15,6 +15,7 @@ add_library(AdventureEngine STATIC
     src/render/Mesh.cpp
     src/render/Descriptors.cpp
     src/render/PipelineBuilder.cpp
+    src/render/Light.cpp
     src/render/MeshPass.cpp
     src/render/BindlessTextures.cpp
     src/scene/FlyCamera.cpp

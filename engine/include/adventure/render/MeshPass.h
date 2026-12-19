@@ -6,6 +6,7 @@
 #include "adventure/render/DeletionQueue.h"
 #include "adventure/render/Descriptors.h"
 #include "adventure/render/FrameManager.h"
+#include "adventure/render/Light.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -26,8 +27,7 @@ struct SceneView {
     glm::mat4 view{1.0f};
     glm::mat4 projection{1.0f};
     glm::vec3 cameraPosition{0.0f};
-    glm::vec3 lightDirection{-0.4f, -1.0f, -0.3f};  // direction the light travels
-    glm::vec3 lightColor{1.0f, 0.96f, 0.9f};
+    std::span<const Light> lights;  // only the first MeshPass::kMaxLights enabled ones are used
     float ambient = 0.18f;
     glm::vec4 clearColor{0.08f, 0.09f, 0.12f, 1.0f};
 };
@@ -48,6 +48,11 @@ struct DrawItem {
 //   push constants:   model matrix, tint and texture index, per draw
 class MeshPass {
 public:
+    // Lights per frame. They live in a fixed-size array in the uniform buffer,
+    // so the shader loops over at most this many. (Clustered lighting for
+    // hundreds of lights is a later milestone.) Must match MAX_LIGHTS in mesh.frag.
+    static constexpr uint32_t kMaxLights = 16;
+
     MeshPass() = default;
     ~MeshPass();
     MeshPass(const MeshPass&) = delete;
@@ -85,6 +90,7 @@ private:
     std::array<VkDescriptorSet, kFramesInFlight> m_sceneSets{};
 
     FileWatcher m_shaderWatcher;
+    bool m_warnedTooManyLights = false;
 };
 
 }  // namespace ae

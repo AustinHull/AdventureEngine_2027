@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adventure/render/Mesh.h"
+#include "adventure/render/Light.h"
 #include "adventure/render/MeshPass.h"
 #include "adventure/render/Texture.h"
 #include "adventure/scene/FlyCamera.h"
@@ -58,12 +59,9 @@ public:
 
     std::vector<SceneObject> objects;
     FlyCamera camera;
-    glm::vec3 lightDirection{-0.45f, -1.0f, -0.35f};  // direction the light travels
-    // A directional light (a "sun") has no position: it lights everything
-    // from lightDirection. This is only where the editor draws its icon, so
-    // the light can be found and its direction seen. Rendering ignores it.
-    glm::vec3 lightIconPosition{2.5f, 3.0f, 1.0f};
-    glm::vec3 lightColor{1.0f, 0.96f, 0.9f};
+    // Directional, point and spot lights (see render/Light.h). The renderer
+    // uses the first MeshPass::kMaxLights enabled ones.
+    std::vector<Light> lights;
     float ambient = 0.18f;
     glm::vec4 clearColor{0.08f, 0.09f, 0.12f, 1.0f};
 

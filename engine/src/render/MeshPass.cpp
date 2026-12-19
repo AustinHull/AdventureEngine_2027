@@ -11,18 +11,46 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace ae {
 namespace {
 
-// std140 layout: every vec3 is padded to a vec4. Must match `Scene` in mesh.vert/.frag.
+// One light as the shader sees it. std140 pads every vec3 to 16 bytes, so
+// each field is a vec4 with something useful packed into .w.
+// Must match `Light` in mesh.frag.
+struct GpuLight {
+    glm::vec4 position;   // xyz = world position, w = range
+    glm::vec4 direction;  // xyz = normalized travel direction, w = type (LightType as a float)
+    glm::vec4 color;      // rgb = color * intensity
+    glm::vec4 cone;       // x = cos(inner angle), y = cos(outer angle); spot lights only
+};
+
+// Must match `Scene` in mesh.vert/.frag.
 struct SceneUniforms {
     glm::mat4 viewProjection;
     glm::vec4 cameraPosition;
-    glm::vec4 lightDirection;
-    glm::vec4 lightColor;  // rgb = color, a = ambient strength
+    glm::vec4 ambient;        // x = ambient strength
+    glm::uvec4 lightCount;    // x = number of valid entries in `lights`
+    GpuLight lights[MeshPass::kMaxLights];
 };
+static_assert(sizeof(GpuLight) == 64 && offsetof(SceneUniforms, lights) == 112, "must match std140 in mesh.frag");
+
+GpuLight toGpu(const Light& light) {
+    const float len = glm::length(light.direction);
+    const glm::vec3 dir = len > 1e-6f ? light.direction / len : glm::vec3(0, -1, 0);
+    // Keep outer >= inner so the shader's smoothstep never divides by zero.
+    const float outer = glm::radians(std::clamp(light.outerConeDegrees, 1.0f, 89.0f));
+    const float inner = std::min(glm::radians(std::clamp(light.innerConeDegrees, 0.0f, 89.0f)), outer - 0.001f);
+    return GpuLight{
+        .position = glm::vec4(light.position, std::max(light.range, 0.01f)),
+        .direction = glm::vec4(dir, static_cast<float>(light.type)),
+        .color = glm::vec4(light.color * std::max(light.intensity, 0.0f), 1.0f),
+        .cone = glm::vec4(std::cos(inner), std::cos(outer), 0.0f, 0.0f),
+    };
+}
 
 // Must match `Push` in mesh.vert/.frag.
 struct PushConstants {
@@ -135,9 +163,25 @@ void MeshPass::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& ta
     SceneUniforms uniforms{
         .viewProjection = view.projection * view.view,
         .cameraPosition = glm::vec4(view.cameraPosition, 1.0f),
-        .lightDirection = glm::vec4(glm::normalize(view.lightDirection), 0.0f),
-        .lightColor = glm::vec4(view.lightColor, view.ambient),
+        .ambient = glm::vec4(view.ambient, 0.0f, 0.0f, 0.0f),
+        .lightCount = glm::uvec4(0),
+        .lights = {},
     };
+    uint32_t count = 0;
+    for (const Light& light : view.lights) {
+        if (!light.enabled) {
+            continue;
+        }
+        if (count == kMaxLights) {
+            if (!m_warnedTooManyLights) {
+                log::warn("More than {} lights enabled; the rest are ignored", kMaxLights);
+                m_warnedTooManyLights = true;
+            }
+            break;
+        }
+        uniforms.lights[count++] = toGpu(light);
+    }
+    uniforms.lightCount.x = count;
     m_sceneBuffers[frameIndex].write(&uniforms, sizeof(uniforms));
 
     target.transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);

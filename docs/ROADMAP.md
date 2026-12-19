@@ -25,6 +25,7 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Shader hot-reload: save a file in `shaders/` while the editor runs
 - [x] Editor: select objects, edit transform/tint/texture in the Inspector, apply textures from the Content Browser, fly the viewport camera
 - [x] Play mode snapshots the scene; Stop restores it
+- [x] Directional, point and spot lights (up to 16), shown as clickable icons in the editor Viewport with their range and cone, and added, retyped and edited in the Hierarchy and Inspector
 - [x] Per-frame deletion queue: viewport resize and shader reload no longer stall the GPU
 
 ## 3. Engine structure
@@ -72,7 +73,8 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 ## 9. 3D rendering
 
 - [ ] glTF scenes, PBR materials, image-based lighting
-- [ ] Shadow maps (cascaded for the sun)
+- [ ] Shadow maps (cascaded for the sun, plus point and spot light shadows)
+- [ ] Clustered lighting for hundreds of lights (today: 16 in a uniform array)
 - [ ] HDR target plus tonemapping, bloom
 - [ ] **Render graph** with automatic barriers
 - [ ] Physics: Jolt (3D), Box2D (2D)

@@ -46,6 +46,13 @@ bool DemoScene::init(VulkanContext& ctx, MeshPass& pass, const std::filesystem::
         {"Crate (small)", PrimitiveMesh::Cube, crateKtx, {-2.5f, 0.5f, 1.0f}, {0, -15, 0}, 1.0f, {1, 1, 1, 1}, -40.0f},
         {"Crate (tinted)", PrimitiveMesh::Cube, crate, {2.6f, 0.6f, -0.8f}, {0, 35, 0}, 1.2f, {0.7f, 0.85f, 1.0f, 1}, 60.0f},
     };
+
+    // One light of each type, so all three are visible in the demo.
+    Light sun = Light::make(LightType::Directional, {-0.5f, 3.6f, -1.5f});
+    sun.intensity = 0.8f;
+    Light bulb = Light::make(LightType::Point, {-2.4f, 1.8f, 2.2f});
+    Light spot = Light::make(LightType::Spot, {2.6f, 4.0f, -0.8f});
+    lights = {sun, bulb, spot};
     return true;
 }
 
@@ -78,8 +85,7 @@ SceneView DemoScene::view(float aspect) const {
         .view = camera.view(),
         .projection = camera.projection(aspect),
         .cameraPosition = camera.position,
-        .lightDirection = lightDirection,
-        .lightColor = lightColor,
+        .lights = lights,
         .ambient = ambient,
         .clearColor = clearColor,
     };
