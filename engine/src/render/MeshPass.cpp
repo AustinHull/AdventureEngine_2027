@@ -2,6 +2,7 @@
 
 #include "adventure/core/Log.h"
 #include "adventure/core/Paths.h"
+#include "adventure/core/Profile.h"
 #include "adventure/render/Mesh.h"
 #include "adventure/render/PipelineBuilder.h"
 #include "adventure/render/RenderTarget.h"
@@ -39,16 +40,11 @@ struct SceneUniforms {
 static_assert(sizeof(GpuLight) == 64 && offsetof(SceneUniforms, lights) == 112, "must match std140 in mesh.frag");
 
 GpuLight toGpu(const Light& light) {
-    const float len = glm::length(light.direction);
-    const glm::vec3 dir = len > 1e-6f ? light.direction / len : glm::vec3(0, -1, 0);
-    // Keep outer >= inner so the shader's smoothstep never divides by zero.
-    const float outer = glm::radians(std::clamp(light.outerConeDegrees, 1.0f, 89.0f));
-    const float inner = std::min(glm::radians(std::clamp(light.innerConeDegrees, 0.0f, 89.0f)), outer - 0.001f);
     return GpuLight{
-        .position = glm::vec4(light.position, std::max(light.range, 0.01f)),
-        .direction = glm::vec4(dir, static_cast<float>(light.type)),
+        .position = glm::vec4(light.position, light.effectiveRange()),
+        .direction = glm::vec4(light.unitDirection(), static_cast<float>(light.type)),
         .color = glm::vec4(light.color * std::max(light.intensity, 0.0f), 1.0f),
-        .cone = glm::vec4(std::cos(inner), std::cos(outer), 0.0f, 0.0f),
+        .cone = glm::vec4(std::cos(light.innerConeRadians()), std::cos(light.outerConeRadians()), 0.0f, 0.0f),
     };
 }
 
@@ -159,6 +155,7 @@ void MeshPass::removeTexture(uint32_t index) {
 
 void MeshPass::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const SceneView& view,
                       std::span<const DrawItem> items) {
+    AE_PROFILE_FUNCTION();
     // Per-frame data. Safe to overwrite: this frame slot's fence has signaled.
     SceneUniforms uniforms{
         .viewProjection = view.projection * view.view,

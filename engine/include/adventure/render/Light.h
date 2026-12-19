@@ -2,6 +2,8 @@
 
 #include <glm/vec3.hpp>
 
+#include <vector>
+
 #include <cstdint>
 #include <string>
 
@@ -41,6 +43,32 @@ struct Light {
 
     // A light with sensible defaults for its type, placed at `position`.
     static Light make(LightType type, const glm::vec3& position);
+
+    // The values the renderer actually uses, after clamping. The editor's
+    // outlines use these too, so they always match what's lit.
+    glm::vec3 unitDirection() const;     // normalized; straight down if direction is zero
+    float effectiveRange() const;        // at least 0.01
+    float outerConeRadians() const;      // 1..89 degrees
+    float innerConeRadians() const;      // 0..89 degrees, and a little below outer
 };
+
+// A connected run of 3D points; consecutive points are joined by lines.
+using Polyline = std::vector<glm::vec3>;
+
+// The edge of the space a point or spot light reaches, as 3D polylines for
+// the editor to draw. Directional lights reach everywhere and return nothing.
+//
+// Point light: the sphere of radius `range` (the shader's falloff is exactly
+// zero there), drawn as three circles through its center plus its outline as
+// seen from `eye`. The outline is the circle where lines from the eye just
+// touch the sphere, which is what makes a sphere look like a sphere; the
+// three center circles alone look smaller than the sphere from up close.
+//
+// Spot light: the shader cuts the light off at the outer cone angle and at
+// distance `range` from the light (straight-line distance, not along the
+// axis). So the lit space is a cone with a rounded end: four edge lines of
+// length `range`, the rim circle where the cone meets that sphere, and two
+// arcs across the rounded cap.
+std::vector<Polyline> lightReachOutline(const Light& light, const glm::vec3& eye, int segments = 48);
 
 }  // namespace ae

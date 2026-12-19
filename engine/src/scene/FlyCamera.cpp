@@ -1,6 +1,8 @@
 #include "adventure/scene/FlyCamera.h"
 
-#include <SDL3/SDL_keyboard.h>
+#include "adventure/core/Input.h"
+
+#include <glm/common.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -8,22 +10,34 @@
 
 namespace ae {
 
-FlyCameraInput readFlyCameraKeys() {
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    FlyCameraInput input;
-    if (keys == nullptr) {
-        return input;
+FlyCameraInput readFlyCameraInput(const Input& input, FlyCameraSources sources) {
+    FlyCameraInput out;
+    if (sources.keyboard) {
+        auto axis = [&](Key positive, Key negative) {
+            return static_cast<float>(input.keyDown(positive)) - static_cast<float>(input.keyDown(negative));
+        };
+        out.move = {axis(Key::D, Key::A), axis(Key::E, Key::Q), axis(Key::W, Key::S)};
+        out.fast = input.keyDown(Key::LeftShift) || input.keyDown(Key::RightShift);
     }
-    input.move.z = static_cast<float>(keys[SDL_SCANCODE_W]) - static_cast<float>(keys[SDL_SCANCODE_S]);
-    input.move.x = static_cast<float>(keys[SDL_SCANCODE_D]) - static_cast<float>(keys[SDL_SCANCODE_A]);
-    input.move.y = static_cast<float>(keys[SDL_SCANCODE_E]) - static_cast<float>(keys[SDL_SCANCODE_Q]);
-    input.fast = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT];
-    return input;
+    if (sources.mouse) {
+        out.lookDelta = input.mouseDelta();
+    }
+
+    if (sources.gamepad && input.gamepadConnected()) {
+        const glm::vec2 left = input.gamepadStick(GamepadAxis::LeftX, GamepadAxis::LeftY);
+        const float vertical = input.gamepadAxis(GamepadAxis::RightTrigger) - input.gamepadAxis(GamepadAxis::LeftTrigger);
+        // Stick up is negative Y, and up means forward.
+        out.move += glm::vec3(left.x, vertical, -left.y);
+        out.move = glm::clamp(out.move, glm::vec3(-1.0f), glm::vec3(1.0f));
+        out.lookRate = input.gamepadStick(GamepadAxis::RightX, GamepadAxis::RightY);
+        out.fast = out.fast || input.gamepadDown(GamepadButton::LeftStick);
+    }
+    return out;
 }
 
 void FlyCamera::update(float dt, const FlyCameraInput& input) {
-    yaw += input.lookDelta.x * lookSensitivity;
-    pitch -= input.lookDelta.y * lookSensitivity;
+    yaw += input.lookDelta.x * lookSensitivity + input.lookRate.x * stickLookSpeed * dt;
+    pitch -= input.lookDelta.y * lookSensitivity + input.lookRate.y * stickLookSpeed * dt;
     pitch = std::clamp(pitch, -89.0f, 89.0f);
 
     const glm::vec3 f = forward();

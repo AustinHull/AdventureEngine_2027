@@ -1,6 +1,8 @@
 add_library(AdventureEngine STATIC
     src/core/Application.cpp
     src/core/FileWatcher.cpp
+    src/core/Input.cpp
+    src/core/Layer.cpp
     src/core/Log.cpp
     src/core/Paths.cpp
     src/platform/Window.cpp
@@ -42,6 +44,12 @@ target_compile_definitions(AdventureEngine PUBLIC
     GLM_FORCE_DEPTH_ZERO_TO_ONE      # Vulkan clip space depth is [0, 1], not [-1, 1]
     GLM_FORCE_RADIANS
     $<$<CONFIG:Debug>:AE_DEBUG>)
+
+if(AE_PROFILING)
+    # TracyClient defines TRACY_ENABLE for everything that links the engine,
+    # which turns on the AE_PROFILE_* macros in core/Profile.h.
+    target_link_libraries(AdventureEngine PUBLIC Tracy::TracyClient)
+endif()
 
 add_dependencies(AdventureEngine ae_shaders)
 ae_set_warnings(AdventureEngine)

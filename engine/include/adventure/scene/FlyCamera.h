@@ -6,16 +6,28 @@
 
 namespace ae {
 
-// What the camera should do this frame, gathered from input by the app.
+class Input;
+
+// What the camera should do this frame.
 struct FlyCameraInput {
     glm::vec3 move{0.0f};       // x = right, y = up, z = forward; each in [-1, 1]
-    glm::vec2 lookDelta{0.0f};  // mouse movement in pixels
+    glm::vec2 lookDelta{0.0f};  // mouse movement in pixels (a distance: already per frame)
+    glm::vec2 lookRate{0.0f};   // gamepad stick, -1..1 (a speed: scaled by dt)
     bool fast = false;
 };
 
-// Reads WASD (move), Q/E (down/up) and Shift (fast) from the keyboard.
-// The caller supplies mouse movement (it decides when looking is active).
-FlyCameraInput readFlyCameraKeys();
+// Which devices may drive the camera this frame.
+struct FlyCameraSources {
+    bool keyboard = true;
+    bool mouse = true;  // mouse movement turns the camera
+    bool gamepad = true;
+};
+
+// Gathers fly controls from the enabled devices:
+//   move   WASD, Q/E down/up; or the left stick, triggers down/up
+//   look   mouse movement; or the right stick
+//   fast   Shift; or pressing the left stick in
+FlyCameraInput readFlyCameraInput(const Input& input, FlyCameraSources sources = {});
 
 // A free-flying first-person camera: yaw/pitch plus position.
 class FlyCamera {
@@ -28,6 +40,7 @@ public:
     float farPlane = 200.0f;
     float moveSpeed = 4.0f;          // units per second
     float lookSensitivity = 0.12f;   // degrees per pixel
+    float stickLookSpeed = 120.0f;   // degrees per second at full stick
 
     void update(float dt, const FlyCameraInput& input);
 

@@ -19,17 +19,17 @@ namespace ae::editor {
 
 enum class PlayState { Editing, Playing, Paused };
 
-// AdventureEditor: the developer kit. It is an ordinary engine Application
-// whose scene renders into an offscreen target, shown in a dockable Viewport
-// panel and surrounded by tools.
-class EditorApp final : public Application {
+// AdventureEditor: the developer kit. A layer on an ordinary engine
+// Application: the scene renders into an offscreen target, shown in a
+// dockable Viewport panel and surrounded by tools.
+class EditorLayer final : public Layer {
 public:
-    EditorApp(ApplicationDesc desc, std::filesystem::path projectDir);
+    explicit EditorLayer(std::filesystem::path projectDir);
 
-protected:
-    bool onInit() override;
-    void onShutdown() override;
-    void onEvent(const SDL_Event& event) override;
+    bool onAttach() override;
+    void onDetach() override;
+    bool onEvent(const SDL_Event& event) override;
+    void onFixedUpdate(float dt) override;
     void onUpdate(const FrameContext& frame) override;
     void onRender(FrameContext& frame) override;
     void onSwapchainRecreated() override;
@@ -49,6 +49,8 @@ private:
 
     void resizeViewportIfNeeded();
     void updateCamera(float dt);
+    void startCameraLook(float x, float y);
+    void stopCameraLook();
     void openAsset(const std::filesystem::path& path);
     void setPlayState(PlayState next);
 
@@ -75,7 +77,9 @@ private:
 
     // Viewport camera: fly while the right mouse button is held over the viewport.
     bool m_viewportHovered = false;
+    bool m_viewportFocused = false;
     bool m_cameraLooking = false;
+    ImVec2 m_lookStartCursor{0.0f, 0.0f};  // where the cursor goes back to when flying ends
 
     bool m_showHierarchy = true;
     bool m_showInspector = true;

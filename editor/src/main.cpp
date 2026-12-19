@@ -3,7 +3,7 @@
 // Usage:
 //   AdventureEditor [--project <dir>] [--no-vsync] [--validation | --no-validation]
 
-#include "EditorApp.h"
+#include "EditorLayer.h"
 
 #include <adventure/core/Log.h>
 
@@ -32,6 +32,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    ae::editor::EditorApp app(std::move(desc), std::filesystem::absolute(project));
+    ae::Application app(std::move(desc));
+    app.pushLayer(std::make_unique<ae::editor::EditorLayer>(std::filesystem::absolute(project)));
     return app.run();
 }

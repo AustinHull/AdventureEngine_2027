@@ -1,6 +1,7 @@
 #include "adventure/scene/DemoScene.h"
 
 #include "adventure/core/Log.h"
+#include "adventure/core/Profile.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -18,6 +19,7 @@ glm::mat4 SceneObject::transform() const {
 }
 
 bool DemoScene::init(VulkanContext& ctx, MeshPass& pass, const std::filesystem::path& projectDir) {
+    AE_PROFILE_FUNCTION();
     m_ctx = &ctx;
     m_pass = &pass;
 

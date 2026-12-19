@@ -1,15 +1,18 @@
 #include "adventure/core/Application.h"
 
 #include "adventure/core/Log.h"
+#include "adventure/core/Profile.h"
 #include "adventure/render/VkUtils.h"
 
 #include <SDL3/SDL.h>
 
 namespace ae {
 
-Application::Application(ApplicationDesc desc) : m_desc(std::move(desc)) {}
+Application::Application(ApplicationDesc desc) : m_desc(std::move(desc)), m_fixed(m_desc.fixedTimestep) {}
 
 Application::~Application() {
+    // Layers may own GPU objects, so they go before the device does.
+    m_layers.clear();
     m_frames.destroy();
     m_swapchain.destroy();
     m_vulkan.shutdown();
@@ -54,43 +57,116 @@ VkExtent2D Application::outputExtent() const {
     return m_desc.headless ? m_desc.headlessExtent : m_swapchain.extent;
 }
 
+Layer& Application::pushLayer(std::unique_ptr<Layer> layer) {
+    Layer& added = *layer;
+    if (m_started) {
+        m_pending.push_back({std::move(layer), false});  // a layer callback may be iterating the stack
+    } else {
+        m_layers.pushLayer(std::move(layer));
+    }
+    return added;
+}
+
+Layer& Application::pushOverlay(std::unique_ptr<Layer> layer) {
+    Layer& added = *layer;
+    if (m_started) {
+        m_pending.push_back({std::move(layer), true});
+    } else {
+        m_layers.pushOverlay(std::move(layer));
+    }
+    return added;
+}
+
+void Application::attachPending() {
+    std::vector<PendingLayer> pending = std::move(m_pending);
+    m_pending.clear();
+    for (PendingLayer& p : pending) {
+        Layer& added = p.overlay ? m_layers.pushOverlay(std::move(p.layer)) : m_layers.pushLayer(std::move(p.layer));
+        if (!attach(added)) {
+            requestQuit();
+        }
+    }
+}
+
+bool Application::attach(Layer& layer) {
+    if (!layer.onAttach()) {
+        log::error("Layer '{}' failed to start", layer.name());
+        return false;
+    }
+    m_attached.push_back(&layer);
+    return true;
+}
+
 int Application::run() {
-    if (!initPlatform() || !onInit()) {
+    AE_PROFILE_THREAD_NAME("Main");
+    bool ok = initPlatform() && onInit();
+    m_started = ok;
+    for (auto it = m_layers.begin(); ok && it != m_layers.end(); ++it) {
+        ok = attach(**it);
+    }
+
+    if (ok) {
+        m_running = true;
+        const uint64_t start = SDL_GetTicksNS();
+        uint64_t last = start;
+
+        while (m_running) {
+            attachPending();
+            {
+                AE_PROFILE_SCOPE("Events");
+                m_input.beginFrame();
+                processEvents();
+            }
+            if (!m_running) {
+                break;
+            }
+
+            // Don't render while minimized (the swapchain would be 0x0).
+            if (m_window && m_window->minimized()) {
+                SDL_WaitEventTimeout(nullptr, 100);
+                last = SDL_GetTicksNS();  // don't count the time away as one huge frame
+                continue;
+            }
+            if (m_swapchainDirty) {
+                recreateSwapchain();
+            }
+
+            const uint64_t now = SDL_GetTicksNS();
+            const float time = static_cast<float>(static_cast<double>(now - start) * 1e-9);
+            // Headless runs pretend each frame took exactly one fixed step, so
+            // N frames always simulate the same thing (reproducible screenshots).
+            const double dt = m_desc.headless ? m_fixed.step() : static_cast<double>(now - last) * 1e-9;
+            last = now;
+
+            {
+                AE_PROFILE_SCOPE("FixedUpdate");
+                const int steps = m_fixed.advance(dt);
+                const float step = static_cast<float>(m_fixed.step());
+                for (int i = 0; i < steps; ++i) {
+                    for (auto& layer : m_layers) {
+                        layer->onFixedUpdate(step);
+                    }
+                }
+            }
+
+            renderFrame(time, static_cast<float>(dt));
+            AE_PROFILE_FRAME();
+        }
+    } else {
         log::error("Initialization failed");
-        return 1;
     }
 
-    m_running = true;
-    const uint64_t start = SDL_GetTicksNS();
-    uint64_t last = start;
-
-    while (m_running) {
-        processEvents();
-        if (!m_running) {
-            break;
-        }
-
-        // Don't render while minimized (the swapchain would be 0x0).
-        if (m_window && m_window->minimized()) {
-            SDL_WaitEventTimeout(nullptr, 100);
-            continue;
-        }
-        if (m_swapchainDirty) {
-            recreateSwapchain();
-        }
-
-        const uint64_t now = SDL_GetTicksNS();
-        const float time = static_cast<float>(static_cast<double>(now - start) * 1e-9);
-        const float dt = static_cast<float>(static_cast<double>(now - last) * 1e-9);
-        last = now;
-
-        renderFrame(time, dt);
+    if (m_vulkan.device != VK_NULL_HANDLE) {
+        vkDeviceWaitIdle(m_vulkan.device);
     }
-
-    vkDeviceWaitIdle(m_vulkan.device);
     m_frames.flushAllDeletions();
+    for (auto it = m_attached.rbegin(); it != m_attached.rend(); ++it) {
+        (*it)->onDetach();
+    }
+    m_attached.clear();
+    m_frames.flushAllDeletions();  // anything a layer queued while detaching
     onShutdown();
-    return 0;
+    return ok ? 0 : 1;
 }
 
 void Application::processEvents() {
@@ -99,7 +175,8 @@ void Application::processEvents() {
     }
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        onEvent(event);
+        m_input.handleEvent(event);
+        m_layers.dispatchEvent(event);
         switch (event.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -118,7 +195,9 @@ void Application::recreateSwapchain() {
     vkDeviceWaitIdle(m_vulkan.device);
     m_swapchain.recreate(m_window->framebufferExtent());
     m_swapchainDirty = false;
-    onSwapchainRecreated();
+    for (auto& layer : m_layers) {
+        layer->onSwapchainRecreated();
+    }
 }
 
 void Application::renderFrame(float time, float dt) {
@@ -126,7 +205,11 @@ void Application::renderFrame(float time, float dt) {
     VkDevice device = m_vulkan.device;
 
     // 1. Wait until the GPU has finished the last frame that used these resources.
-    AE_VK_CHECK(vkWaitForFences(device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX));
+    {
+        // Time spent here means the CPU is ahead and waiting for the GPU.
+        AE_PROFILE_SCOPE("WaitForGpu");
+        AE_VK_CHECK(vkWaitForFences(device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX));
+    }
     // Everything queued for deletion the last time this slot was used is now safe to destroy.
     frame.deletions.flush();
 
@@ -163,6 +246,7 @@ void Application::renderFrame(float time, float dt) {
         .frameNumber = m_frameNumber,
         .time = time,
         .deltaTime = dt,
+        .fixedAlpha = m_fixed.alpha(),
     };
     if (!m_desc.headless) {
         ctx.swapchainImage = m_swapchain.images[imageIndex];
@@ -171,8 +255,18 @@ void Application::renderFrame(float time, float dt) {
         ctx.swapchainFormat = m_swapchain.format;
     }
 
-    onUpdate(ctx);
-    onRender(ctx);
+    {
+        AE_PROFILE_SCOPE("Update");
+        for (auto& layer : m_layers) {
+            layer->onUpdate(ctx);
+        }
+    }
+    {
+        AE_PROFILE_SCOPE("Render");
+        for (auto& layer : m_layers) {
+            layer->onRender(ctx);
+        }
+    }
 
     AE_VK_CHECK(vkEndCommandBuffer(frame.cmd));
 
@@ -200,7 +294,10 @@ void Application::renderFrame(float time, float dt) {
         .signalSemaphoreInfoCount = m_desc.headless ? 0u : 1u,
         .pSignalSemaphoreInfos = &signalInfo,
     };
-    AE_VK_CHECK(vkQueueSubmit2(m_vulkan.graphicsQueue, 1, &submit, frame.inFlight));
+    {
+        AE_PROFILE_SCOPE("Submit");
+        AE_VK_CHECK(vkQueueSubmit2(m_vulkan.graphicsQueue, 1, &submit, frame.inFlight));
+    }
 
     // 5. Present: hand the image back to the window system once rendering is done.
     if (!m_desc.headless) {
@@ -212,6 +309,7 @@ void Application::renderFrame(float time, float dt) {
             .pSwapchains = &m_swapchain.handle,
             .pImageIndices = &imageIndex,
         };
+        AE_PROFILE_SCOPE("Present");
         VkResult result = vkQueuePresentKHR(m_vulkan.graphicsQueue, &present);
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
             m_swapchainDirty = true;

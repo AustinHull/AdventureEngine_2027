@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (GCC, build + headless render test)
+    name: Linux (GCC, build, tests, headless render)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -45,13 +45,23 @@ jobs:
           test -f scene.png
           if grep -q "\[error\]" run.log; then echo "Validation errors found"; exit 1; fi
 
+      # Unit tests plus the golden-image test, which renders on lavapipe and
+      # compares the result with tests/golden/scene.png.
+      - name: Tests
+        env:
+          VK_LOADER_DRIVERS_SELECT: '*lvp*'
+        run: ctest --test-dir build/debug --output-on-failure
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: linux-scene
-          path: scene.png
+          path: |
+            scene.png
+            build/debug/tests/render_scene*.png
 
   windows:
-    name: Windows (MSVC, build)
+    name: Windows (MSVC, build, unit tests)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,3 +79,7 @@ jobs:
 
       - name: Build
         run: cmake --build --preset debug
+
+      # The runner has no GPU, so the golden-image test (label "gpu") is skipped.
+      - name: Unit tests
+        run: ctest --test-dir build/debug --output-on-failure -LE gpu

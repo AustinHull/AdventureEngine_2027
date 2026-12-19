@@ -9,7 +9,7 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–2 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+> **Status: milestones 1–3 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 
 ![AdventureEditor: a spot light selected in the Viewport, with the Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
 
@@ -31,12 +31,19 @@ It ships as two programs on one engine:
 **Runtime**
 - Plays the same scene in its own window, or headless for CI, with screenshots for automated checks
 
+**Engine structure**
+- Programs are built from layers pushed onto one `Application`; gameplay runs on a fixed 60 Hz timestep
+- Keyboard, mouse and gamepad input with held / pressed / released queries
+- Unit tests and a golden-image render test, run by `ctest` and in CI on Linux and Windows
+- Optional Tracy profiling (`-DAE_PROFILING=ON`)
+
 ## Controls
 
 | Where | Input | Does |
 |---|---|---|
 | Editor Viewport and runtime | Hold right mouse button | Look around |
 | Runtime; editor Viewport while looking | W A S D, Q / E, Shift | Move, down / up, faster |
+| Gamepad (runtime; editor when the Viewport has focus) | Left stick, right stick, triggers, left stick click | Move, look, down / up, faster |
 | Editor Viewport | Click a light's icon | Select that light |
 | Editor Hierarchy | Add Light | Add a directional, point or spot light in front of the camera |
 | Runtime | F12 / Esc | Save `screenshot.png` / quit |
@@ -59,6 +66,12 @@ cmake --build --preset vs2022-debug
 build\vs2022\bin\AdventureEditor.exe
 ```
 
+Run the tests (unit tests plus a rendered golden-image comparison):
+
+```bash
+ctest --test-dir build/debug --output-on-failure
+```
+
 Headless smoke test (no window needed):
 
 ```bash
@@ -69,7 +82,7 @@ Headless smoke test (no window needed):
 
 ```
 engine/      Engine core library (Adventure::Engine)
-  include/adventure/core       Application, logging, paths
+  include/adventure/core       Application, layers, input, fixed timestep, logging, profiling
   include/adventure/platform   Window (SDL3)
   include/adventure/render     Vulkan context, swapchain, frames, textures, lights, passes
   include/adventure/scene      Fly camera and the demo scene
@@ -78,6 +91,7 @@ runtime/     AdventureRuntime: the game player
 shaders/     GLSL sources, compiled to SPIR-V at build time
 samples/     Sample projects opened by the editor
 cmake/       Build helpers (dependencies, shaders, warnings)
+tests/       Unit tests (doctest), image diff tool, golden images
 tools/       Asset tools (png_to_ktx2.py: PNG to KTX2 with mips, optional BC1)
 docs/        Architecture, roadmap, build guide, Vulkan notes
 ```
@@ -100,7 +114,9 @@ docs/        Architecture, roadmap, build guide, Vulkan notes
 [Dear ImGui](https://github.com/ocornut/imgui) ·
 [GLM](https://github.com/g-truc/glm) ·
 [stb](https://github.com/nothings/stb) ·
-[glslang](https://github.com/KhronosGroup/glslang)
+[glslang](https://github.com/KhronosGroup/glslang) ·
+[doctest](https://github.com/doctest/doctest) ·
+[Tracy](https://github.com/wolfpld/tracy)
 
 ## License
 

@@ -34,7 +34,7 @@ The GPU runs asynchronously and in parallel. If pass B reads an image that pass 
 
 ### 2. Object lifetimes
 
-Nothing is reference-counted. Destroying a buffer the GPU is still using is undefined behaviour, often a silent crash. The engine waits on each frame slot's fence before reusing per-frame resources, and anything else that frames in flight might use goes on a **deletion queue** that runs after those frames finish (see `render/DeletionQueue.h` and `EditorApp::resizeViewportIfNeeded`).
+Nothing is reference-counted. Destroying a buffer the GPU is still using is undefined behaviour, often a silent crash. The engine waits on each frame slot's fence before reusing per-frame resources, and anything else that frames in flight might use goes on a **deletion queue** that runs after those frames finish (see `render/DeletionQueue.h` and `EditorLayer::resizeViewportIfNeeded`).
 
 ### 3. Verbosity hides the signal
 
