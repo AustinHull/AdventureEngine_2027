@@ -17,7 +17,8 @@ You already know the graphics pipeline: vertex and fragment shaders, buffers, te
 | `glGenerateMipmap` | No equivalent: blit each mip level from the one above | `Texture::createFromPixels` |
 | VAO + `glVertexAttribPointer` | Vertex binding + attribute descriptions, baked into the pipeline | `MeshPass::buildPipeline` |
 | `glUniform*` (small values) | Push constants | `PushConstants` in `render/MeshPass.cpp` |
-| UBO / texture bindings | Descriptor sets (later: bindless descriptor indexing) | `render/Descriptors`, `MeshPass` |
+| UBO / texture bindings | Descriptor sets; textures are **bindless** (one big array, indexed per draw) | `render/Descriptors`, `render/BindlessTextures` |
+| Compressed textures (`glCompressedTexImage2D`) | Upload BCn data as is; KTX2 is the standard container | `render/Ktx2`, `tools/png_to_ktx2.py` |
 | GLSL compiled by the driver at runtime | GLSL compiled **offline** to SPIR-V | `shaders/`, `cmake/Shaders.cmake` |
 | Clip space Y up, depth -1..1 | Clip space **Y down**, depth **0..1** | `GLM_FORCE_DEPTH_ZERO_TO_ONE`, `FlyCamera::projection` |
 
@@ -33,7 +34,7 @@ The GPU runs asynchronously and in parallel. If pass B reads an image that pass 
 
 ### 2. Object lifetimes
 
-Nothing is reference-counted. Destroying a buffer the GPU is still using is undefined behaviour, often a silent crash. The engine either waits on the frame fence before reusing per-frame resources, or calls `vkDeviceWaitIdle` before destroying long-lived ones (see `EditorApp::resizeViewportIfNeeded`). A deferred deletion queue per frame is a good exercise for milestone 2.
+Nothing is reference-counted. Destroying a buffer the GPU is still using is undefined behaviour, often a silent crash. The engine waits on each frame slot's fence before reusing per-frame resources, and anything else that frames in flight might use goes on a **deletion queue** that runs after those frames finish (see `render/DeletionQueue.h` and `EditorApp::resizeViewportIfNeeded`).
 
 ### 3. Verbosity hides the signal
 
@@ -54,3 +55,4 @@ Most Vulkan code is filling in structs. Learn to scan for the few fields that ma
 3. Remove the `transitionImage` call before the blit in `runtime/src/main.cpp` and read what the validation layers say.
 4. Add a `makeSphere()` generator to `render/Mesh.cpp` and put a sphere in `DemoScene`.
 5. Switch `cullBackFaces()` to `VK_FRONT_FACE_CLOCKWISE` in `MeshPass` and work out why the crates turn inside out.
+6. Convert `grid.png` with `tools/png_to_ktx2.py --format bc1`, apply it to the ground in the editor, and compare the Stats panel and the look up close.

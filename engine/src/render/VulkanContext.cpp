@@ -92,6 +92,12 @@ bool VulkanContext::init(const VulkanContextDesc& desc) {
     VkPhysicalDeviceVulkan12Features features12{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     features12.bufferDeviceAddress = VK_TRUE;
     features12.descriptorIndexing = VK_TRUE;
+    // Bindless textures (render/BindlessTextures): one big, partially filled
+    // texture array that can be updated while it's bound.
+    features12.runtimeDescriptorArray = VK_TRUE;
+    features12.descriptorBindingPartiallyBound = VK_TRUE;
+    features12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 
     VkPhysicalDeviceFeatures features{};
     features.samplerAnisotropy = VK_TRUE;  // sharper textures at glancing angles
@@ -115,6 +121,11 @@ bool VulkanContext::init(const VulkanContextDesc& desc) {
     physicalDevice = vkbPhysical.physical_device;
     deviceName = vkbPhysical.name;
     properties = vkbPhysical.properties;
+
+    // Optional: block-compressed textures (KTX2 files with BC1/BC3/BC7 data).
+    VkPhysicalDeviceFeatures optional{};
+    optional.textureCompressionBC = VK_TRUE;
+    supportsBC = vkbPhysical.enable_features_if_present(optional);
 
     // 5. Logical device + queue. One graphics queue (which can also present
     //    and transfer) is enough for now; async compute/transfer queues come later.

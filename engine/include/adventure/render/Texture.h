@@ -8,6 +8,9 @@
 namespace ae {
 
 class VulkanContext;
+namespace ktx2 {
+struct Image;
+}
 
 // A sampled 2D texture with a full mip chain, ready for shaders to read
 // (SHADER_READ_ONLY_OPTIMAL). Movable, not copyable.
@@ -29,7 +32,11 @@ public:
     bool createFromPixels(VulkanContext& ctx, const uint8_t* rgba, uint32_t width, uint32_t height, bool srgb = true,
                           bool mipmaps = true);
 
-    // Loads PNG/JPG/TGA/BMP via stb_image.
+    // Uploads a parsed KTX2 file: its format and every pre-built mip level, as is.
+    bool createFromKtx2(VulkanContext& ctx, const ktx2::Image& ktx);
+
+    // Loads .ktx2 files through the KTX2 reader, and PNG/JPG/TGA/BMP via
+    // stb_image (`srgb` only applies to the latter; KTX2 says its own format).
     bool loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb = true);
 
     // Magenta/black checkerboard: the engine's "missing texture".

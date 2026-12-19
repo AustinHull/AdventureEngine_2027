@@ -9,7 +9,7 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestone 2 of 11, in progress.** The renderer draws lit, textured, depth-tested meshes (vertex/index buffers, mipmapped sRGB textures, descriptor sets) into an offscreen target. The runtime presents it; the editor shows it in a Viewport you can fly through, with a Scene Hierarchy, an Inspector for transforms, tint and textures, a Content Browser, a Console, Stats, Play/Pause/Stop, and shader hot-reload. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: milestones 1–2 of 11 complete.** The renderer draws lit, textured, depth-tested meshes (vertex/index buffers, bindless textures, mipmapped PNG and block-compressed KTX2 textures, a per-frame deletion queue) into an offscreen target. The runtime presents it; the editor shows it in a Viewport you can fly through, with a Scene Hierarchy, an Inspector for transforms, tint, textures and lights (directional, point and spot, each shown as an icon in the Viewport), a Content Browser, a Console, Stats, Play/Pause/Stop, and shader hot-reload. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 **Controls (editor Viewport and runtime):** hold the right mouse button to look; WASD to move, Q/E down/up, Shift to go faster.
 
@@ -51,6 +51,7 @@ runtime/     AdventureRuntime: the game player
 shaders/     GLSL sources, compiled to SPIR-V at build time
 samples/     Sample projects opened by the editor
 cmake/       Build helpers (dependencies, shaders, warnings)
+tools/       Asset tools (png_to_ktx2.py: PNG to KTX2 with mips, optional BC1)
 docs/        Architecture, roadmap, build guide, Vulkan notes
 ```
 

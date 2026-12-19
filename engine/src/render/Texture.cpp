@@ -2,6 +2,7 @@
 
 #include "adventure/core/Log.h"
 #include "adventure/render/Buffer.h"
+#include "adventure/render/Ktx2.h"
 #include "adventure/render/VkUtils.h"
 #include "adventure/render/VulkanContext.h"
 
@@ -150,7 +151,91 @@ bool Texture::createFromPixels(VulkanContext& ctx, const uint8_t* rgba, uint32_t
     return true;
 }
 
+bool Texture::createFromKtx2(VulkanContext& ctx, const ktx2::Image& ktx) {
+    destroy();
+    m_device = ctx.device;
+    m_allocator = ctx.allocator;
+    extent = {ktx.width, ktx.height};
+    mipLevels = static_cast<uint32_t>(ktx.levels.size());
+
+    if (ktx2::isBlockCompressed(ktx.format) && !ctx.supportsBC) {
+        log::error("This GPU has no BC texture compression support");
+        return false;
+    }
+    VkFormatProperties formatProps{};
+    vkGetPhysicalDeviceFormatProperties(ctx.physicalDevice, ktx.format, &formatProps);
+    if ((formatProps.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) == 0) {
+        log::error("This GPU can't sample the KTX2 file's format (VkFormat {})", static_cast<int>(ktx.format));
+        return false;
+    }
+
+    VkImageCreateInfo imageInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = ktx.format,
+        .extent = {ktx.width, ktx.height, 1},
+        .mipLevels = mipLevels,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VmaAllocationCreateInfo allocInfo{};
+    allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    AE_VK_CHECK(vmaCreateImage(ctx.allocator, &imageInfo, &allocInfo, &image, &m_allocation, nullptr));
+
+    // Stage the whole file and copy each level from its offset. KTX2 aligns
+    // level data to the format's block size, as vkCmdCopyBufferToImage requires.
+    GpuBuffer staging;
+    staging.create(ctx, ktx.data.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, MemoryUsage::CpuToGpu);
+    staging.write(ktx.data.data(), ktx.data.size());
+
+    std::vector<VkBufferImageCopy> regions;
+    for (uint32_t level = 0; level < mipLevels; ++level) {
+        regions.push_back({
+            .bufferOffset = ktx.levels[level].offset,
+            .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1},
+            .imageExtent = {std::max(1u, ktx.width >> level), std::max(1u, ktx.height >> level), 1},
+        });
+    }
+
+    ctx.immediateSubmit([&](VkCommandBuffer cmd) {
+        vk::transitionImage(cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                            mipRange(0, mipLevels));
+        vkCmdCopyBufferToImage(cmd, staging.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<uint32_t>(regions.size()), regions.data());
+        vk::transitionImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            mipRange(0, mipLevels));
+    });
+
+    VkImageViewCreateInfo viewInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = ktx.format,
+        .subresourceRange = mipRange(0, mipLevels),
+    };
+    AE_VK_CHECK(vkCreateImageView(ctx.device, &viewInfo, nullptr, &view));
+    return true;
+}
+
 bool Texture::loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb) {
+    if (path.extension() == ".ktx2") {
+        ktx2::Image ktx;
+        std::string error;
+        if (!ktx2::load(path, ktx, error)) {
+            log::error("Could not load texture '{}': {}", path.string(), error);
+            return false;
+        }
+        if (!createFromKtx2(ctx, ktx)) {
+            return false;
+        }
+        log::info("Loaded texture {} ({}x{}, {} mips, KTX2{})", path.filename().string(), extent.width, extent.height,
+                  mipLevels, ktx2::isBlockCompressed(ktx.format) ? ", block-compressed" : "");
+        return true;
+    }
+
     int w = 0;
     int h = 0;
     int channels = 0;

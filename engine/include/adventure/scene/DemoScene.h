@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adventure/render/Mesh.h"
+#include "adventure/render/Light.h"
 #include "adventure/render/MeshPass.h"
 #include "adventure/render/Texture.h"
 #include "adventure/scene/FlyCamera.h"
@@ -41,7 +42,7 @@ public:
     struct SceneTexture {
         std::filesystem::path path;  // empty for the fallback
         std::unique_ptr<Texture> texture;
-        VkDescriptorSet material = VK_NULL_HANDLE;
+        uint32_t bindlessIndex = 0;  // slot in MeshPass's texture array
     };
 
     bool init(VulkanContext& ctx, MeshPass& pass, const std::filesystem::path& projectDir);
@@ -58,8 +59,9 @@ public:
 
     std::vector<SceneObject> objects;
     FlyCamera camera;
-    glm::vec3 lightDirection{-0.45f, -1.0f, -0.35f};
-    glm::vec3 lightColor{1.0f, 0.96f, 0.9f};
+    // Directional, point and spot lights (see render/Light.h). The renderer
+    // uses the first MeshPass::kMaxLights enabled ones.
+    std::vector<Light> lights;
     float ambient = 0.18f;
     glm::vec4 clearColor{0.08f, 0.09f, 0.12f, 1.0f};
 

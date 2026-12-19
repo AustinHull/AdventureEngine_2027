@@ -27,21 +27,32 @@ bool DemoScene::init(VulkanContext& ctx, MeshPass& pass, const std::filesystem::
     // Texture 0 is always the fallback, so a bad index still draws something visible.
     auto fallback = std::make_unique<Texture>();
     fallback->createFallback(ctx);
-    VkDescriptorSet fallbackMaterial = pass.createMaterial(*fallback);
-    m_textures.push_back({{}, std::move(fallback), fallbackMaterial});
+    const uint32_t fallbackIndex = pass.addTexture(*fallback);
+    m_textures.push_back({{}, std::move(fallback), fallbackIndex});
 
     const std::filesystem::path textures = projectDir / "assets" / "textures";
     int grid = loadTexture(textures / "grid.png");
     int crate = loadTexture(textures / "crate.png");
+    // The small crate uses a block-compressed KTX2 copy (tools/png_to_ktx2.py),
+    // falling back to the PNG on GPUs without BC support.
+    int crateKtx = loadTexture(textures / "crate_bc1.ktx2");
     if (grid < 0) grid = 0;
     if (crate < 0) crate = 0;
+    if (crateKtx < 0) crateKtx = crate;
 
     objects = {
         {"Ground", PrimitiveMesh::Plane, grid, {0, 0, 0}, {0, 0, 0}, 1.0f, {1, 1, 1, 1}, 0.0f},
         {"Crate", PrimitiveMesh::Cube, crate, {0, 0.75f, 0}, {0, 20, 0}, 1.5f, {1, 1, 1, 1}, 25.0f},
-        {"Crate (small)", PrimitiveMesh::Cube, crate, {-2.5f, 0.5f, 1.0f}, {0, -15, 0}, 1.0f, {1, 1, 1, 1}, -40.0f},
+        {"Crate (small)", PrimitiveMesh::Cube, crateKtx, {-2.5f, 0.5f, 1.0f}, {0, -15, 0}, 1.0f, {1, 1, 1, 1}, -40.0f},
         {"Crate (tinted)", PrimitiveMesh::Cube, crate, {2.6f, 0.6f, -0.8f}, {0, 35, 0}, 1.2f, {0.7f, 0.85f, 1.0f, 1}, 60.0f},
     };
+
+    // One light of each type, so all three are visible in the demo.
+    Light sun = Light::make(LightType::Directional, {-0.5f, 3.6f, -1.5f});
+    sun.intensity = 0.8f;
+    Light bulb = Light::make(LightType::Point, {-2.4f, 1.8f, 2.2f});
+    Light spot = Light::make(LightType::Spot, {2.6f, 4.0f, -0.8f});
+    lights = {sun, bulb, spot};
     return true;
 }
 
@@ -58,8 +69,8 @@ int DemoScene::loadTexture(const std::filesystem::path& path) {
     if (!texture->loadFromFile(*m_ctx, canonical)) {
         return -1;
     }
-    VkDescriptorSet material = m_pass->createMaterial(*texture);
-    m_textures.push_back({canonical, std::move(texture), material});
+    const uint32_t index = m_pass->addTexture(*texture);
+    m_textures.push_back({canonical, std::move(texture), index});
     return static_cast<int>(m_textures.size() - 1);
 }
 
@@ -74,8 +85,7 @@ SceneView DemoScene::view(float aspect) const {
         .view = camera.view(),
         .projection = camera.projection(aspect),
         .cameraPosition = camera.position,
-        .lightDirection = lightDirection,
-        .lightColor = lightColor,
+        .lights = lights,
         .ambient = ambient,
         .clearColor = clearColor,
     };
@@ -87,7 +97,7 @@ void DemoScene::buildDrawList(std::vector<DrawItem>& out) const {
         const int index = (obj.texture >= 0 && obj.texture < static_cast<int>(m_textures.size())) ? obj.texture : 0;
         out.push_back({
             .mesh = obj.mesh == PrimitiveMesh::Cube ? &m_cube : &m_plane,
-            .material = m_textures[static_cast<size_t>(index)].material,
+            .texture = m_textures[static_cast<size_t>(index)].bindlessIndex,
             .model = obj.transform(),
             .tint = obj.tint,
         });
@@ -97,7 +107,7 @@ void DemoScene::buildDrawList(std::vector<DrawItem>& out) const {
 void DemoScene::destroy() {
     if (m_pass != nullptr) {
         for (SceneTexture& t : m_textures) {
-            m_pass->freeMaterial(t.material);
+            m_pass->removeTexture(t.bindlessIndex);
         }
     }
     m_textures.clear();

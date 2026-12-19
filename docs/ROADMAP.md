@@ -13,19 +13,20 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Editor shell: docking, Viewport panel showing the offscreen target, Inspector, Console, Stats, Content Browser with import, Play/Pause/Stop
 - [ ] **Your exercise:** run under RenderDoc and step through one frame
 
-## 2. Meshes, textures, camera (in progress)
+## 2. Meshes, textures, camera ✅
 
 - [x] GPU buffers through VMA: vertex/index buffers uploaded with a staging buffer
 - [x] Depth buffer
-- [x] Descriptor sets: per-frame scene UBO (set 0), per-material texture (set 1)
-- [ ] Bindless textures with descriptor indexing
+- [x] Descriptor sets: per-frame scene UBO (set 0)
+- [x] Bindless textures: every texture in one descriptor array (set 1), indexed per draw
 - [x] Texture loading with `stb_image`, sRGB, samplers with anisotropy, blit-generated mipmaps
-- [ ] KTX2 textures (pre-built mips, GPU compression)
+- [x] KTX2 textures: pre-built mips and BC block compression (uncompressed or BCn, no supercompression); `tools/png_to_ktx2.py` converter
 - [x] A fly camera with GLM; uniform buffer per frame
 - [x] Shader hot-reload: save a file in `shaders/` while the editor runs
 - [x] Editor: select objects, edit transform/tint/texture in the Inspector, apply textures from the Content Browser, fly the viewport camera
 - [x] Play mode snapshots the scene; Stop restores it
-- [ ] Per-frame deletion queue (replace the `vkDeviceWaitIdle` calls on resize and reload)
+- [x] Directional, point and spot lights (up to 16), shown as clickable icons in the editor Viewport with their range and cone, and added, retyped and edited in the Hierarchy and Inspector
+- [x] Per-frame deletion queue: viewport resize and shader reload no longer stall the GPU
 
 ## 3. Engine structure
 
@@ -59,6 +60,7 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 
 - [ ] Asset database: UUIDs and `.meta` files
 - [ ] Importers: textures to KTX2, glTF to engine mesh, audio
+- [ ] Basis Universal and zstd-supercompressed KTX2 (via KTX-Software)
 - [ ] File watcher, hot-reload of assets in the editor
 - [ ] Thumbnails in the Content Browser
 
@@ -71,7 +73,8 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 ## 9. 3D rendering
 
 - [ ] glTF scenes, PBR materials, image-based lighting
-- [ ] Shadow maps (cascaded for the sun)
+- [ ] Shadow maps (cascaded for the sun, plus point and spot light shadows)
+- [ ] Clustered lighting for hundreds of lights (today: 16 in a uniform array)
 - [ ] HDR target plus tonemapping, bloom
 - [ ] **Render graph** with automatic barriers
 - [ ] Physics: Jolt (3D), Box2D (2D)

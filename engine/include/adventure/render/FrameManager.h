@@ -1,5 +1,7 @@
 #pragma once
 
+#include "adventure/render/DeletionQueue.h"
+
 #include <volk.h>
 
 #include <array>
@@ -18,6 +20,7 @@ struct FrameData {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence inFlight = VK_NULL_HANDLE;           // signaled when the GPU finishes this frame
     VkSemaphore imageAcquired = VK_NULL_HANDLE;  // signaled when the swapchain image is ready
+    DeletionQueue deletions;                     // flushed once this slot's fence signals again
 };
 
 // Owns the per-frame command buffers and sync objects and cycles through them.
@@ -34,6 +37,7 @@ public:
 
     FrameData& current() { return m_frames[m_index]; }
     uint32_t index() const { return m_index; }
+    void flushAllDeletions();  // GPU must be idle
     void advance() { m_index = (m_index + 1) % kFramesInFlight; }
 
 private:

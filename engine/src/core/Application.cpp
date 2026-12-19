@@ -88,6 +88,7 @@ int Application::run() {
     }
 
     vkDeviceWaitIdle(m_vulkan.device);
+    m_frames.flushAllDeletions();
     onShutdown();
     return 0;
 }
@@ -126,6 +127,8 @@ void Application::renderFrame(float time, float dt) {
 
     // 1. Wait until the GPU has finished the last frame that used these resources.
     AE_VK_CHECK(vkWaitForFences(device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX));
+    // Everything queued for deletion the last time this slot was used is now safe to destroy.
+    frame.deletions.flush();
 
     // 2. Ask the swapchain for the next image to draw into.
     uint32_t imageIndex = 0;
