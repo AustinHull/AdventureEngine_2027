@@ -3,6 +3,9 @@ add_library(AdventureEngine STATIC
     src/core/FileWatcher.cpp
     src/core/Input.cpp
     src/core/Layer.cpp
+    src/core/IniFile.cpp
+    src/core/Project.cpp
+    src/core/UndoStack.cpp
     src/core/Log.cpp
     src/core/Paths.cpp
     src/platform/Window.cpp
@@ -23,6 +26,7 @@ add_library(AdventureEngine STATIC
     src/render/TextureAtlas.cpp
     src/render/Font.cpp
     src/render/Renderer2D.cpp
+    src/render/PickingPass.cpp
     src/render/BindlessTextures.cpp
     src/scene/FlyCamera.cpp
     src/scene/DemoScene.cpp

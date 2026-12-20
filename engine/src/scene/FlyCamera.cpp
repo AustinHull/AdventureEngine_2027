@@ -54,6 +54,44 @@ glm::vec3 FlyCamera::forward() const {
     return glm::normalize(glm::vec3(std::cos(y) * std::cos(p), std::sin(p), std::sin(y) * std::cos(p)));
 }
 
+glm::vec3 FlyCamera::right() const {
+    return glm::normalize(glm::cross(forward(), glm::vec3(0, 1, 0)));
+}
+
+glm::vec3 FlyCamera::up() const {
+    return glm::cross(right(), forward());
+}
+
+void FlyCamera::lookAt(const glm::vec3& target) {
+    const glm::vec3 d = target - position;
+    const float len = glm::length(d);
+    if (len < 1e-5f) {
+        return;
+    }
+    // Inverse of forward(): forward = (cos y cos p, sin p, sin y cos p).
+    pitch = std::clamp(glm::degrees(std::asin(std::clamp(d.y / len, -1.0f, 1.0f))), -89.0f, 89.0f);
+    yaw = glm::degrees(std::atan2(d.z, d.x));
+}
+
+void FlyCamera::orbit(const glm::vec3& pivot, float yawDegrees, float pitchDegrees) {
+    const float distance = glm::length(position - pivot);
+    lookAt(pivot);  // orbiting assumes we're facing the pivot
+    yaw += yawDegrees;
+    pitch = std::clamp(pitch + pitchDegrees, -89.0f, 89.0f);
+    position = pivot - forward() * distance;
+}
+
+void FlyCamera::pan(float rightAmount, float upAmount) {
+    position += right() * rightAmount + up() * upAmount;
+}
+
+void FlyCamera::frame(const glm::vec3& center, float radius) {
+    // The sphere fits when sin(half the FOV) = radius / distance.
+    const float halfFov = glm::radians(fovY) * 0.5f;
+    const float distance = std::max(radius / std::sin(halfFov), nearPlane * 2.0f);
+    position = center - forward() * distance;
+}
+
 glm::mat4 FlyCamera::view() const {
     return glm::lookAt(position, position + forward(), glm::vec3(0, 1, 0));
 }

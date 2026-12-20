@@ -6,6 +6,7 @@
 #include "adventure/render/Texture.h"
 #include "adventure/scene/FlyCamera.h"
 
+#include <glm/mat3x3.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
@@ -29,8 +30,20 @@ struct SceneObject {
     float scale = 1.0f;        // uniform for now (see mesh.vert)
     glm::vec4 tint{1.0f};
     float spinSpeed = 0.0f;  // degrees/second around Y, applied by update()
+    // Static scenery (like the ground): drawn, but the editor won't select,
+    // move, rotate, scale or otherwise edit it, and clicks pass through it.
+    bool isStatic = false;
 
     glm::mat4 transform() const;
+    // Half the size of the unscaled mesh on each axis (for selection boxes
+    // and framing the camera).
+    glm::vec3 localHalfExtents() const;
+    bool operator==(const SceneObject&) const = default;
+
+    // The inverse of transform()'s rotation: Euler angles in degrees (X, Y, Z)
+    // for a rotation matrix, in the same order (Y, then X, then Z). Used to
+    // turn a gizmo's rotation back into the numbers the Inspector shows.
+    static glm::vec3 eulerFromRotation(const glm::mat3& rotation);
 };
 
 // A small hand-built scene: a textured ground plane and a few spinning crates.
@@ -39,6 +52,8 @@ struct SceneObject {
 // them to snapshot play mode.
 class DemoScene {
 public:
+    static constexpr float kGroundSize = 60.0f;  // the ground plane is kGroundSize x kGroundSize
+
     struct SceneTexture {
         std::filesystem::path path;  // empty for the fallback
         std::unique_ptr<Texture> texture;

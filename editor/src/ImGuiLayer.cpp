@@ -21,14 +21,23 @@ void checkVk(VkResult result) {
     }
 }
 
-void applyEditorStyle() {
-    ImGui::StyleColorsDark();
+void applyEditorStyle(int theme) {
+    if (theme == 1) {
+        ImGui::StyleColorsLight();
+    } else if (theme == 2) {
+        ImGui::StyleColorsClassic();
+    } else {
+        ImGui::StyleColorsDark();
+    }
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding = 4.0f;
     style.FrameRounding = 3.0f;
     style.TabRounding = 3.0f;
     style.GrabRounding = 3.0f;
     style.WindowBorderSize = 1.0f;
+    if (theme != 0) {
+        return;  // the colors below are the editor's own dark theme
+    }
 
     ImVec4* c = style.Colors;
     c[ImGuiCol_WindowBg] = ImVec4(0.10f, 0.11f, 0.13f, 1.0f);
@@ -52,18 +61,18 @@ bool ImGuiLayer::init(VulkanContext& ctx, Window& window, Swapchain& swapchain, 
 
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    // Panels move only by their title bar or tab. Otherwise dragging in the
+    // Viewport (to orbit, say) would drag the whole panel, because the scene
+    // image itself isn't a widget that takes the mouse.
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
     // Multi-viewport (dragging panels outside the main window) is supported by
     // ImGui but adds extra swapchains; enable it once the basics are solid.
     m_iniPath = iniPath;
     io.IniFilename = m_iniPath.c_str();
 
-    applyEditorStyle();
-
     const float scale = SDL_GetWindowDisplayScale(window.handle());
-    if (scale > 0.0f && scale != 1.0f) {
-        ImGui::GetStyle().ScaleAllSizes(scale);
-        ImGui::GetStyle().FontScaleDpi = scale;
-    }
+    m_dpiScale = scale > 0.0f ? scale : 1.0f;
+    applyTheme(0, 1.0f);
 
     // The backend was compiled with IMGUI_IMPL_VULKAN_NO_PROTOTYPES, so hand it
     // our function loader (the same one volk uses).
@@ -120,6 +129,18 @@ void ImGuiLayer::shutdown() {
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     m_initialized = false;
+}
+
+void ImGuiLayer::applyTheme(int theme, float uiScale) {
+    // Rebuilding the style resets every size, so scale it again each time:
+    // by the monitor's DPI scale and the user's UI scale.
+    applyEditorStyle(theme);
+    const float scale = m_dpiScale * uiScale;
+    if (scale != 1.0f) {
+        ImGui::GetStyle().ScaleAllSizes(scale);
+    }
+    ImGui::GetStyle().FontScaleDpi = m_dpiScale;
+    ImGui::GetStyle().FontScaleMain = uiScale;
 }
 
 void ImGuiLayer::processEvent(const SDL_Event& event) {

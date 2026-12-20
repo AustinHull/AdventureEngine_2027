@@ -43,6 +43,7 @@ struct Light {
 
     // A light with sensible defaults for its type, placed at `position`.
     static Light make(LightType type, const glm::vec3& position);
+    bool operator==(const Light&) const = default;
 
     // The values the renderer actually uses, after clamping. The editor's
     // outlines use these too, so they always match what's lit.

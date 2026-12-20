@@ -9,9 +9,9 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–4 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+> **Status: milestones 1–5 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 
-![AdventureEditor: a spot light selected in the Viewport, with the Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
+![AdventureEditor: a crate selected in the Viewport with the move gizmo, next to the Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
 
 ## What works today
 
@@ -23,7 +23,12 @@ It ships as two programs on one engine:
 - Shader hot-reload, and a per-frame deletion queue so resizing and reloading never stall the GPU
 
 **Editor**
-- A Viewport you fly through, with clickable icons that show each light's position, direction, range and cone
+- A Viewport with editor camera controls: fly, orbit, pan, zoom and focus on the selection
+- Click any object to select it (an ID-buffer pass finds exactly what's under the mouse), with a selection box
+- Move, rotate and scale gizmos (ImGuizmo) for objects and lights, with snapping and local/world axes
+- Undo and redo for every scene edit, with a History panel to jump to any step
+- Preferences (camera, snapping, theme, UI scale) saved per user; project settings in each project's `project.ini`
+- Clickable icons that show each light's position, direction, range and cone
 - Scene Hierarchy, plus an Inspector for object transforms, tint and textures, and for every light setting (type, color, intensity, range, cone angles)
 - Content Browser with drag-and-drop import (double-click an image to apply it to the selected object), plus a Console and Stats
 - Play / Pause / Stop: Stop restores the scene as it was before Play
@@ -35,7 +40,7 @@ It ships as two programs on one engine:
 - **Gem Arena**, a small game: collect gems, dodge slimes ([screenshot](docs/images/gem_arena.png))
 
 **Runtime**
-- Plays the 3D demo, Gem Arena or a sprite stress test (`--game demo3d | gem-arena | sprite-stress`), in a window or headless for CI, with screenshots for automated checks
+- Plays a project (`--project <dir>`): its `project.ini` picks the game (3D demo, Gem Arena or a sprite stress test), window size and update rate. Runs in a window or headless for CI, with screenshots for automated checks
 
 **Engine structure**
 - Programs are built from layers pushed onto one `Application`; gameplay runs on a fixed 60 Hz timestep
@@ -50,7 +55,11 @@ It ships as two programs on one engine:
 | Editor Viewport and runtime | Hold right mouse button | Look around |
 | Runtime; editor Viewport while looking | W A S D, Q / E, Shift | Move, down / up, faster |
 | Gamepad (runtime; editor when the Viewport has focus) | Left stick, right stick, triggers, left stick click | Move, look, down / up, faster |
-| Editor Viewport | Click a light's icon | Select that light |
+| Editor Viewport | Click an object or a light's icon | Select it (click empty space to deselect) |
+| Editor Viewport | W / E / R, Ctrl while dragging | Move / rotate / scale gizmo; flip snapping |
+| Editor Viewport | Shift + middle drag (or Alt + left drag) | Orbit around the selection |
+| Editor Viewport | Middle drag, mouse wheel, F | Pan, zoom (fly speed while flying), focus on the selection |
+| Editor | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z), Delete | Undo, redo, delete the selected light |
 | Editor Hierarchy | Add Light | Add a directional, point or spot light in front of the camera |
 | Runtime | F12 / Esc | Save `screenshot.png` / quit |
 | Gem Arena | W A S D, arrow keys, left stick or D-pad | Move |
@@ -132,6 +141,7 @@ docs/        Architecture, roadmap, build guide, Vulkan notes
 [stb](https://github.com/nothings/stb) ·
 [glslang](https://github.com/KhronosGroup/glslang) ·
 [doctest](https://github.com/doctest/doctest) ·
+[ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) ·
 [Tracy](https://github.com/wolfpld/tracy) ·
 [msdf-atlas-gen](https://github.com/Chlumsky/msdf-atlas-gen) and [FreeType](https://freetype.org) (font baking only)
 

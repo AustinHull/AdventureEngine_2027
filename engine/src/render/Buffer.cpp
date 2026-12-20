@@ -59,6 +59,14 @@ bool GpuBuffer::create(VulkanContext& ctx, VkDeviceSize newSize, VkBufferUsageFl
     return true;
 }
 
+void GpuBuffer::read(void* data, size_t bytes, size_t offset) {
+    if (mapped == nullptr) {
+        return;
+    }
+    vmaInvalidateAllocation(m_allocator, m_allocation, offset, bytes);
+    std::memcpy(data, static_cast<const uint8_t*>(mapped) + offset, bytes);
+}
+
 void GpuBuffer::write(const void* data, size_t bytes, size_t offset) {
     std::memcpy(static_cast<char*>(mapped) + offset, data, bytes);
     vmaFlushAllocation(m_allocator, m_allocation, offset, bytes);

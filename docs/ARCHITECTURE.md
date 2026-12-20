@@ -83,6 +83,10 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | `render/Font` | MSDF font parsing, text measuring and layout, drawing through `SpriteBatch` |
 | `scene/Camera2D` | Orthographic 2D camera, y down |
 | `scene/Tilemap` | Character tile grids, collision, visible-tile iteration |
+| `core/IniFile` | INI reading and writing for settings files |
+| `core/Project` | `ProjectSettings` (`project.ini`) |
+| `core/UndoStack` | Command pattern: `Command`, `ValueCommand`, `FunctionCommand`, `UndoStack` |
+| `render/PickingPass` | Object ID under a pixel, via a 1x1 ID render and delayed readback |
 | `core/Profile` | `AE_PROFILE_*` macros for Tracy; empty unless built with `AE_PROFILING` |
 | `core/Log` | Thread-safe log, plus a ring buffer the editor Console reads |
 | `core/Paths` | Locates the executable and its compiled `shaders/` |
@@ -141,6 +145,18 @@ See [ROADMAP.md](ROADMAP.md). The big upcoming structural pieces:
 - **Asset database:** every asset gets a UUID and a `.meta` sidecar, imports convert to engine formats, and a file watcher triggers hot-reload.
 - **Scripting:** Lua (sol2) first, sandboxed so a broken script can't crash the editor.
 
+## Editor
+
+The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, undo) and `EditorViewport.cpp` (camera controls, gizmos, picking, light icons).
+
+**Undo/redo** ([core/UndoStack.h](../engine/include/adventure/core/UndoStack.h)) uses the command pattern: each edit is a `Command` that can undo and redo itself, usually a `ValueCommand<T>` holding the old and new value and a function that puts a value back (and selects what changed). The editor applies edits live, so a command is recorded *after* the change. For a dragged slider, the Inspector remembers the value from when the widget became active and records one command when it's released, so a two-second drag is one undo step. Gizmo drags work the same way using `ImGuizmo::IsUsing()`. Adding and deleting lights are `FunctionCommand`s. Commands refer to objects by index, which stays valid because every change to the lists goes through the stack. Nothing is recorded in play mode, since Stop restores the scene anyway.
+
+**Picking** ([render/PickingPass.h](../engine/include/adventure/render/PickingPass.h)): a click draws the scene again with each object's ID (`DrawItem::id`, index + 1) into an R32_UINT image, with the same depth test and culling as the real pass, so exactly what's visible is what gets picked. The image is **1x1**: the viewport is shifted so the clicked pixel lands on it. That means no full-size ID buffer and nothing to resize, and the pass only runs on frames with a click. The pixel is copied into a host-readable buffer and read `kFramesInFlight` frames later, when that frame slot's fence has been waited on anyway, so there's no stall. Light icons are picked in 2D instead (they're an overlay, not geometry).
+
+**Gizmos** come from ImGuizmo. It needs OpenGL-style clip space, so it gets the projection without the Vulkan Y flip. It returns a matrix, and only the part the current mode changes is written back: `SceneObject::eulerFromRotation` turns the rotation back into the Inspector's Y·X·Z Euler angles. Lights get a matrix that rotates "straight down" onto their direction, so rotating it aims the light.
+
+**Settings.** `ProjectSettings` is `<project>/project.ini`, shared and committed; the runtime reads it too. `Preferences` holds personal settings in the user's preference folder. Both use the small `IniFile` reader/writer, where a missing or broken value just means the default.
+
 ## 2D rendering
 
 2D lives next to the 3D path and shares the frame, the bindless texture array design and the offscreen target. A 2D layer owns an `ae::Renderer2D`: its own `BindlessTextures`, a nearest sampler (pixel art), a linear one (text), and a `SpriteBatch`.
@@ -163,7 +179,7 @@ See [ROADMAP.md](ROADMAP.md). The big upcoming structural pieces:
 
 `tests/` builds two programs, both run by `ctest`:
 
-- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights, light outlines, the deletion queue, and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
+- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights, light outlines, the deletion queue, settings files, undo/redo, editor camera controls and gizmo rotation maths, and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
 - **`render.golden_scene`** and **`render.golden_gem_arena`** (label `gpu`): render the 3D demo (30 frames) and Gem Arena (240 frames) headless and compare them with [`tests/golden/`](../tests/golden/) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so each allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
 
 CI runs everything on Linux, with lavapipe as the GPU, and the unit tests on Windows.
