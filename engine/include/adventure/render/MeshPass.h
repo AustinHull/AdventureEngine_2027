@@ -38,6 +38,7 @@ struct DrawItem {
     uint32_t texture = 0;  // bindless index from MeshPass::addTexture()
     glm::mat4 model{1.0f};
     glm::vec4 tint{1.0f};
+    uint32_t id = 0;  // for picking (PickingPass): which object this is; 0 = none
 };
 
 // Draws textured, lit meshes with depth testing into a RenderTarget.

@@ -22,6 +22,9 @@ public:
     void shutdown();
 
     void processEvent(const SDL_Event& event);
+    // 0 = the editor's dark theme, 1 = light, 2 = classic. uiScale multiplies
+    // every size and the font, on top of the monitor's DPI scale.
+    void applyTheme(int theme, float uiScale);
     void beginFrame();
     void endFrame();  // calls ImGui::Render()
 
@@ -36,6 +39,7 @@ public:
 
 private:
     bool m_initialized = false;
+    float m_dpiScale = 1.0f;
     VkFormat m_colorFormat = VK_FORMAT_UNDEFINED;
     std::string m_iniPath;
 };

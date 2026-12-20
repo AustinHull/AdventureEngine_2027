@@ -1,6 +1,8 @@
 add_executable(AdventureEditor
     src/main.cpp
     src/EditorLayer.cpp
+    src/EditorViewport.cpp
+    src/Preferences.cpp
     src/ImGuiLayer.cpp
     src/ContentBrowser.cpp
     src/ShaderRebuilder.cpp)

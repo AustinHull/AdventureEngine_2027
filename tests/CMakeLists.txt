@@ -13,7 +13,8 @@ add_executable(ae_tests
     test_fly_camera.cpp
     test_scene_data.cpp
     test_light_outline.cpp
-    test_2d.cpp)
+    test_2d.cpp
+    test_editor_foundations.cpp)
 target_link_libraries(ae_tests PRIVATE Adventure::Engine doctest::doctest)
 # Some tests read the sample projects' assets (fonts, atlases).
 target_compile_definitions(ae_tests PRIVATE AE_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/samples")

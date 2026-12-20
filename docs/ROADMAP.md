@@ -44,12 +44,12 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Text rendering with MSDF fonts (`tools/bake_font.py` drives msdf-atlas-gen; Noto Sans Bold sample font)
 - [x] **Ship a tiny 2D game** in the runtime: Gem Arena (`--game gem-arena`), with an attract mode and its own golden-image test
 
-## 5. Editor foundations
+## 5. Editor foundations ✅
 
-- [ ] Gizmos (ImGuizmo): translate, rotate, scale
-- [ ] Undo/redo (command pattern)
-- [ ] Viewport camera controls; picking by entity ID buffer
-- [ ] Editor preferences and project settings
+- [x] Gizmos (ImGuizmo): translate, rotate, scale for objects; move and aim lights; snapping, local/world axes
+- [x] Undo/redo (command pattern): every scene edit, one step per drag, History panel
+- [x] Viewport camera controls (fly, orbit, pan, zoom, focus); picking by an ID buffer (a 1x1 R32_UINT pass, read back without stalling)
+- [x] Editor preferences (per user) and project settings (`project.ini`, also read by the runtime)
 
 ## 6. ECS and scenes
 

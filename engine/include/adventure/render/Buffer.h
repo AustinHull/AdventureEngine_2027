@@ -35,6 +35,9 @@ public:
     // Copies into a mapped buffer and flushes, so the GPU sees the data even on
     // memory that isn't host-coherent.
     void write(const void* data, size_t bytes, size_t offset = 0);
+    // Copies out of a mapped buffer the GPU wrote to, after invalidating the
+    // CPU's cached view of it (needed on memory that isn't host-coherent).
+    void read(void* data, size_t bytes, size_t offset = 0);
 
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceSize size = 0;

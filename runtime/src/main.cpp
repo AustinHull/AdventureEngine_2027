@@ -12,12 +12,15 @@
 //           F12 saves screenshot.png; Esc quits.
 //
 // Usage:
-//   AdventureRuntime [--game demo3d|gem-arena|sprite-stress] [--project <dir>] [--sprites N]
+//   AdventureRuntime [--project <dir>] [--game demo3d|gem-arena|sprite-stress] [--sprites N]
+//   (the project's project.ini picks the game, window size and update rate
+//   unless the command line says otherwise)
 //   AdventureRuntime --headless --frames 60 --screenshot out.png
 //   AdventureRuntime --no-vsync --validation | --no-validation
 
 #include <adventure/core/Application.h>
 #include <adventure/core/Log.h>
+#include <adventure/core/Project.h>
 #include <adventure/render/MeshPass.h>
 #include <adventure/render/RenderTarget.h>
 #include <adventure/render/Screenshot.h>
@@ -42,7 +45,8 @@ struct RuntimeOptions {
     uint64_t maxFrames = 0;  // 0 = run until closed
     std::filesystem::path screenshotPath;
     std::filesystem::path projectDir;  // empty: the chosen game's sample project
-    std::string game = "demo3d";
+    std::string game;  // empty: the project's (project.ini), else demo3d
+    bool vsyncForcedOff = false;
     uint32_t sprites = 20000;
 };
 
@@ -123,13 +127,8 @@ public:
         m_meshPass.record(cmd, frame.frameIndex, m_target, m_scene.view(aspect), m_drawList);
 
         if (frame.swapchainImage != VK_NULL_HANDLE) {
-            // ...then copy it onto the swapchain image and present it.
-            m_target.transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            ae::vk::transitionImage(cmd, frame.swapchainImage, VK_IMAGE_LAYOUT_UNDEFINED,
-                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            ae::vk::blitImage(cmd, m_target.image, m_target.extent, frame.swapchainImage, frame.swapchainExtent);
-            ae::vk::transitionImage(cmd, frame.swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                    VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            // ...then copy it onto the swapchain image to present it.
+            m_target.presentTo(cmd, frame.swapchainImage, frame.swapchainExtent);
         }
 
         if (m_maxFrames != 0 && frame.frameNumber + 1 >= m_maxFrames) {
@@ -167,7 +166,7 @@ bool parseArgs(int argc, char** argv, RuntimeOptions& out) {
             const std::string_view v = argv[++i];
             std::from_chars(v.data(), v.data() + v.size(), out.sprites);
         } else if (arg == "--no-vsync") {
-            out.app.vsync = false;
+            out.vsyncForcedOff = true;
         } else if (arg == "--validation") {
             out.app.validation = true;
         } else if (arg == "--no-validation") {
@@ -187,23 +186,40 @@ int main(int argc, char** argv) {
     if (!parseArgs(argc, argv, options)) {
         return 2;
     }
+    // Which project: --project, else the sample that goes with --game, else Sandbox.
     const std::filesystem::path samples = AE_SAMPLES_DIR;
+    if (options.projectDir.empty()) {
+        options.projectDir = (options.game == "gem-arena" || options.game == "sprite-stress") ? samples / "GemArena"
+                                                                                                 : samples / "Sandbox";
+    }
+    // The project's settings: which game, window size, v-sync, update rate.
+    // Command-line flags win over them.
+    ae::ProjectSettings project;
+    std::string error;
+    if (!project.load(options.projectDir, error)) {
+        ae::log::warn("{}: {} (using defaults)", ae::ProjectSettings::kFileName, error);
+    }
+    if (options.game.empty()) {
+        options.game = project.game;
+    }
+    options.app.name = project.name;
+    options.app.width = project.windowWidth;
+    options.app.height = project.windowHeight;
+    options.app.vsync = project.vsync && !options.vsyncForcedOff;
+    options.app.fixedTimestep = project.fixedTimestep();
+
     ae::Application app(options.app);
     if (options.game == "demo3d") {
-        if (options.projectDir.empty()) {
-            options.projectDir = samples / "Sandbox";
-        }
         app.pushLayer(std::make_unique<GameLayer>(options));
     } else if (options.game == "gem-arena") {
         app.pushLayer(std::make_unique<gem_arena::GemArenaLayer>(gem_arena::GemArenaLayer::Options{
-            .projectDir = options.projectDir.empty() ? samples / "GemArena" : options.projectDir,
+            .projectDir = options.projectDir,
             .maxFrames = options.maxFrames,
             .screenshotPath = options.screenshotPath,
         }));
     } else if (options.game == "sprite-stress") {
-        app.pushLayer(std::make_unique<SpriteStressLayer>(
-            options.projectDir.empty() ? samples / "GemArena" : options.projectDir, options.sprites,
-            options.maxFrames, options.screenshotPath));
+        app.pushLayer(std::make_unique<SpriteStressLayer>(options.projectDir, options.sprites, options.maxFrames,
+                                                          options.screenshotPath));
     } else {
         ae::log::error("Unknown game '{}' (try demo3d, gem-arena or sprite-stress)", options.game);
         return 2;

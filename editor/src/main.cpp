@@ -6,6 +6,7 @@
 #include "EditorLayer.h"
 
 #include <adventure/core/Log.h>
+#include <adventure/core/Project.h>
 
 #include <SDL3/SDL_main.h>
 
@@ -30,6 +31,14 @@ int main(int argc, char** argv) {
             ae::log::error("Unknown argument '{}'", arg);
             return 2;
         }
+    }
+
+    // The project decides how fast gameplay steps run, in the editor's play
+    // mode too, so it behaves the same as in the runtime.
+    ae::ProjectSettings settings;
+    std::string error;
+    if (settings.load(project, error)) {
+        desc.fixedTimestep = settings.fixedTimestep();
     }
 
     ae::Application app(std::move(desc));

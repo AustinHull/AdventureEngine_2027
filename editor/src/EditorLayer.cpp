@@ -10,15 +10,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>  // DockBuilder API for the default layout
 
-#include <glm/common.hpp>
-#include <glm/geometric.hpp>
-#include <glm/mat4x4.hpp>
-#include <glm/trigonometric.hpp>
-#include <glm/vec2.hpp>
-
 #include <algorithm>
 #include <cctype>
-#include <cmath>
+#include <cstring>
 #include <string>
 
 namespace ae::editor {
@@ -30,6 +24,7 @@ constexpr const char* kInspector = "Inspector";
 constexpr const char* kContent = "Content Browser";
 constexpr const char* kConsole = "Console";
 constexpr const char* kStats = "Stats";
+constexpr const char* kHistory = "History";
 
 ImVec4 colorFor(log::Level level) {
     switch (level) {
@@ -51,6 +46,21 @@ std::string textureLabel(const DemoScene::SceneTexture& t) {
     return t.path.empty() ? std::string("<missing texture>") : t.path.filename().string();
 }
 
+// Undo for ImGui widgets. Call right after a widget that edits part of a
+// value, passing the value as it was at the start of this frame:
+//  - when the widget becomes active (click or start of a drag), remember that
+//    starting value;
+//  - when it's released after changing something, return true, and the
+//    caller records one undo step from the remembered value to the current one.
+// So dragging a slider for two seconds is one undo step, not 120.
+template <typename T>
+bool editFinished(T& before, const T& frameStart) {
+    if (ImGui::IsItemActivated()) {
+        before = frameStart;
+    }
+    return ImGui::IsItemDeactivatedAfterEdit();
+}
+
 }  // namespace
 
 EditorLayer::EditorLayer(std::filesystem::path projectDir) : Layer("Editor"), m_projectDir(std::move(projectDir)) {}
@@ -60,6 +70,14 @@ bool EditorLayer::onAttach() {
         log::error("The editor needs a window; it cannot run headless.");
         return false;
     }
+
+    std::string error;
+    if (!m_project.load(m_projectDir, error)) {
+        log::warn("project.ini: {} (using defaults)", error);
+    }
+    std::strncpy(m_projectNameBuffer, m_project.name.c_str(), sizeof(m_projectNameBuffer) - 1);
+    m_prefsPath = Preferences::defaultPath();
+    m_prefs.load(m_prefsPath);
 
     const std::string ini = (paths::executableDir() / "editor_layout.ini").string();
     m_resetLayout = !std::filesystem::exists(ini);  // first run: build the default layout
@@ -74,22 +92,30 @@ bool EditorLayer::onAttach() {
     }
     m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 
-    if (!m_meshPass.init(app().vulkan()) || !m_scene.init(app().vulkan(), m_meshPass, m_projectDir)) {
+    if (!m_meshPass.init(app().vulkan()) || !m_scene.init(app().vulkan(), m_meshPass, m_projectDir) ||
+        !m_picking.init(app().vulkan())) {
         return false;
     }
+    applyPreferences();
+    m_scene.camera.moveSpeed = m_prefs.flySpeed;
 
     m_contentBrowser.setRoot(m_projectDir / "assets");
     m_contentBrowser.onOpenFile = [this](const std::filesystem::path& path) { openAsset(path); };
     m_shaderRebuilder.init();
 
-    app().window()->setTitle("AdventureEditor | " + m_projectDir.filename().string());
-    log::info("Project: {}", m_projectDir.string());
-    log::info("Viewport: hold right mouse to fly (WASD, Q/E, Shift). Drag files onto the window to import them.");
+    app().window()->setTitle("AdventureEditor | " + m_project.name);
+    log::info("Project: {} ({})", m_project.name, m_projectDir.string());
+    log::info("Viewport: click to select, W/E/R to move/rotate/scale, right drag to fly, Shift+middle (or Alt+left) "
+              "drag to orbit, middle drag to pan, wheel to zoom, F to focus. Ctrl+Z / Ctrl+Y undo and redo.");
     return true;
 }
 
 void EditorLayer::onDetach() {
+    if (m_prefsDirty) {
+        m_prefs.save(m_prefsPath);
+    }
     m_imgui.removeTexture(m_viewportTexture);
+    m_picking.destroy();
     m_scene.destroy();
     m_meshPass.destroy();
     m_viewportTarget.reset();
@@ -112,36 +138,6 @@ bool EditorLayer::onEvent(const SDL_Event& event) {
         stopCameraLook();
     }
     return false;  // the editor is the only layer; nothing below it to protect
-}
-
-// While flying, the cursor must stay put and the UI must ignore the mouse.
-// In relative mode SDL hides the cursor and reports raw movement, but it
-// still moves a hidden "virtual" cursor by the same amount, passes that
-// position to ImGui (which then highlights whatever panel it crosses), and
-// on exit leaves the real cursor wherever the virtual one ended up. On some
-// systems (X11) the hidden system cursor really moves too, and reappears if
-// it leaves the window. So: switch ImGui's mouse handling off, pin the
-// system cursor to a 2x2 pixel box where it was (raw movement still arrives,
-// it just can't move the cursor), and put everything back when flying ends.
-void EditorLayer::startCameraLook(float x, float y) {
-    m_cameraLooking = true;
-    m_lookStartCursor = {x, y};
-    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
-    SDL_Window* window = app().window()->handle();
-    const SDL_Rect pin{static_cast<int>(x) - 1, static_cast<int>(y) - 1, 2, 2};
-    SDL_SetWindowMouseRect(window, &pin);
-    SDL_SetWindowRelativeMouseMode(window, true);
-}
-
-void EditorLayer::stopCameraLook() {
-    m_cameraLooking = false;
-    SDL_Window* window = app().window()->handle();
-    SDL_SetWindowRelativeMouseMode(window, false);
-    SDL_SetWindowMouseRect(window, nullptr);
-    SDL_WarpMouseInWindow(window, m_lookStartCursor.x, m_lookStartCursor.y);
-    ImGuiIO& io = ImGui::GetIO();
-    io.ConfigFlags &= ~(ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange);
-    io.AddMousePosEvent(m_lookStartCursor.x, m_lookStartCursor.y);  // so ImGui doesn't use the drifted position
 }
 
 void EditorLayer::onSwapchainRecreated() {
@@ -170,17 +166,118 @@ void EditorLayer::resizeViewportIfNeeded() {
     m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 }
 
-void EditorLayer::updateCamera(float dt) {
-    // Keyboard and mouse fly the camera only while the right button is held,
-    // so typing in panels never moves it. A gamepad flies it whenever the
-    // Viewport panel has focus.
-    const FlyCameraSources sources{
-        .keyboard = m_cameraLooking,
-        .mouse = m_cameraLooking,
-        .gamepad = m_cameraLooking || m_viewportFocused,
-    };
-    m_scene.camera.update(dt, readFlyCameraInput(app().input(), sources));
+void EditorLayer::applyPreferences() {
+    m_imgui.applyTheme(static_cast<int>(m_prefs.theme), m_prefs.uiScale);
+    m_scene.camera.lookSensitivity = m_prefs.lookSensitivity;
+    m_undo.setLimit(static_cast<size_t>(m_prefs.undoLimit));
 }
+
+void EditorLayer::selectObject(int index) {
+    m_selected = index;
+    m_selectedLight = -1;
+}
+
+void EditorLayer::selectLight(int index) {
+    m_selectedLight = index;
+    m_selected = -1;
+}
+
+// ---------------------------------------------------------------------------
+// Undo
+// ---------------------------------------------------------------------------
+
+void EditorLayer::recordObjectEdit(int index, const SceneObject& before, const std::string& what) {
+    const SceneObject& after = m_scene.objects[static_cast<size_t>(index)];
+    if (!canRecord() || before == after) {
+        return;
+    }
+    // Commands refer to objects by index. That stays valid because every
+    // change to the object list also goes through the undo stack, so undoing
+    // in order always finds the list as it was.
+    m_undo.push(std::make_unique<ValueCommand<SceneObject>>(what, before, after, [this, index](const SceneObject& v) {
+        m_scene.objects[static_cast<size_t>(index)] = v;
+        selectObject(index);
+    }));
+}
+
+void EditorLayer::recordLightEdit(int index, const Light& before, const std::string& what) {
+    const Light& after = m_scene.lights[static_cast<size_t>(index)];
+    if (!canRecord() || before == after) {
+        return;
+    }
+    m_undo.push(std::make_unique<ValueCommand<Light>>(what, before, after, [this, index](const Light& v) {
+        m_scene.lights[static_cast<size_t>(index)] = v;
+        selectLight(index);
+    }));
+}
+
+void EditorLayer::recordEnvironmentEdit(const Environment& before) {
+    const Environment after{m_scene.ambient, m_scene.clearColor};
+    if (!canRecord() || before == after) {
+        return;
+    }
+    m_undo.push(std::make_unique<ValueCommand<Environment>>("Edit environment", before, after,
+                                                            [this](const Environment& v) {
+                                                                m_scene.ambient = v.ambient;
+                                                                m_scene.clearColor = v.clearColor;
+                                                            }));
+}
+
+void EditorLayer::addLight(Light light) {
+    const int index = static_cast<int>(m_scene.lights.size());
+    m_scene.lights.push_back(light);
+    selectLight(index);
+    if (!canRecord()) {
+        return;
+    }
+    m_undo.push(std::make_unique<FunctionCommand>(
+        "Add " + light.name,
+        [this, index] {
+            m_scene.lights.erase(m_scene.lights.begin() + index);
+            selectLight(-1);
+        },
+        [this, index, light] {
+            m_scene.lights.insert(m_scene.lights.begin() + index, light);
+            selectLight(index);
+        }));
+}
+
+void EditorLayer::deleteLight(int index) {
+    const Light light = m_scene.lights[static_cast<size_t>(index)];
+    m_scene.lights.erase(m_scene.lights.begin() + index);
+    selectLight(-1);
+    if (!canRecord()) {
+        return;
+    }
+    m_undo.push(std::make_unique<FunctionCommand>(
+        "Delete " + light.name,
+        [this, index, light] {
+            m_scene.lights.insert(m_scene.lights.begin() + index, light);
+            selectLight(index);
+        },
+        [this, index] {
+            m_scene.lights.erase(m_scene.lights.begin() + index);
+            selectLight(-1);
+        }));
+}
+
+void EditorLayer::undo() {
+    if (canRecord() && m_undo.canUndo()) {
+        log::info("Undo: {}", m_undo.undoDescription());
+        m_undo.undo();
+    }
+}
+
+void EditorLayer::redo() {
+    if (canRecord() && m_undo.canRedo()) {
+        log::info("Redo: {}", m_undo.redoDescription());
+        m_undo.redo();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frame
+// ---------------------------------------------------------------------------
 
 void EditorLayer::openAsset(const std::filesystem::path& path) {
     if (!isImage(path)) {
@@ -194,7 +291,9 @@ void EditorLayer::openAsset(const std::filesystem::path& path) {
     const int texture = m_scene.loadTexture(path);
     if (texture >= 0) {
         SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
+        const SceneObject before = obj;
         obj.texture = texture;
+        recordObjectEdit(m_selected, before, "Apply " + path.filename().string() + " to " + obj.name);
         log::info("Applied {} to {}", path.filename().string(), obj.name);
     }
 }
@@ -223,6 +322,7 @@ void EditorLayer::onFixedUpdate(float dt) {
 }
 
 void EditorLayer::onUpdate(const FrameContext& frame) {
+    processPickResult(frame);
     // Resize before building UI so this frame's ImGui::Image uses the new texture.
     resizeViewportIfNeeded();
     m_shaderRebuilder.poll();
@@ -234,8 +334,15 @@ void EditorLayer::onUpdate(const FrameContext& frame) {
     m_fpsSmoothed = m_fpsSmoothed == 0.0f ? fps : m_fpsSmoothed * 0.95f + fps * 0.05f;
 
     m_imgui.beginFrame();
+    ImGuizmo::BeginFrame();
     buildUi(frame);
     m_imgui.endFrame();
+
+    // Save preferences once nothing is being dragged, not on every slider step.
+    if (m_prefsDirty && !ImGui::IsAnyItemActive()) {
+        m_prefs.save(m_prefsPath);
+        m_prefsDirty = false;
+    }
 }
 
 void EditorLayer::onRender(FrameContext& frame) {
@@ -245,10 +352,21 @@ void EditorLayer::onRender(FrameContext& frame) {
     m_scene.buildDrawList(m_drawList);
     const float aspect =
         static_cast<float>(m_viewportTarget->extent.width) / static_cast<float>(m_viewportTarget->extent.height);
-    m_meshPass.record(cmd, frame.frameIndex, *m_viewportTarget, m_scene.view(aspect), m_drawList);
+    const SceneView view = m_scene.view(aspect);
+    m_meshPass.record(cmd, frame.frameIndex, *m_viewportTarget, view, m_drawList);
     m_viewportTarget->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-    // 2. Editor UI -> swapchain.
+    // 2. On a click: draw IDs for the pixel under the mouse (read back later).
+    if (m_pickRequested && !m_pickWaiting) {
+        m_picking.record(cmd, frame.frameIndex, m_viewportTarget->extent, view.projection * view.view, m_drawList,
+                         m_pickPixel);
+        m_pickRequested = false;
+        m_pickWaiting = true;
+        m_pickSlot = frame.frameIndex;
+        m_pickFrame = frame.frameNumber;
+    }
+
+    // 3. Editor UI -> swapchain.
     vk::transitionImage(cmd, frame.swapchainImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     m_imgui.render(cmd, frame.swapchainView, frame.swapchainExtent);
     vk::transitionImage(cmd, frame.swapchainImage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -261,6 +379,7 @@ void EditorLayer::onRender(FrameContext& frame) {
 
 void EditorLayer::buildUi(const FrameContext& frame) {
     AE_PROFILE_FUNCTION();
+    handleShortcuts();
     drawMenuBar();
 
     const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
@@ -275,7 +394,34 @@ void EditorLayer::buildUi(const FrameContext& frame) {
     if (m_showContent) m_contentBrowser.draw(&m_showContent, app().window()->handle());
     if (m_showConsole) drawConsole();
     if (m_showStats) drawStats(frame);
+    if (m_showHistory) drawHistory();
+    if (m_showPreferences) drawPreferences();
+    if (m_showProjectSettings) drawProjectSettings();
     if (m_showDemo) ImGui::ShowDemoWindow(&m_showDemo);
+}
+
+void EditorLayer::handleShortcuts() {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || m_cameraLooking) {
+        return;  // typing in a field, or WASD is flying the camera
+    }
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) {
+        undo();
+    } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y) ||
+               ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) {
+        redo();
+    }
+    if (io.KeyCtrl || io.KeyAlt) {
+        return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_W, false)) m_gizmoOp = ImGuizmo::TRANSLATE;
+    if (ImGui::IsKeyPressed(ImGuiKey_E, false)) m_gizmoOp = ImGuizmo::ROTATE;
+    if (ImGui::IsKeyPressed(ImGuiKey_R, false)) m_gizmoOp = ImGuizmo::SCALE;
+    if (ImGui::IsKeyPressed(ImGuiKey_F, false)) focusSelection();
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && m_selectedLight >= 0 &&
+        m_selectedLight < static_cast<int>(m_scene.lights.size())) {
+        deleteLight(m_selectedLight);
+    }
 }
 
 void EditorLayer::setupDefaultLayout(ImGuiID dockspaceId) {
@@ -293,6 +439,7 @@ void EditorLayer::setupDefaultLayout(ImGuiID dockspaceId) {
     ImGui::DockBuilderDockWindow(kViewport, center);
     ImGui::DockBuilderDockWindow(kHierarchy, leftTop);
     ImGui::DockBuilderDockWindow(kStats, leftBottom);
+    ImGui::DockBuilderDockWindow(kHistory, leftBottom);
     ImGui::DockBuilderDockWindow(kInspector, right);
     ImGui::DockBuilderDockWindow(kContent, bottom);
     ImGui::DockBuilderDockWindow(kConsole, bottom);
@@ -312,8 +459,32 @@ void EditorLayer::drawMenuBar() {
             saveRenderTargetPng(app().vulkan(), *m_viewportTarget, m_projectDir / "viewport.png");
         }
         ImGui::Separator();
+        if (ImGui::MenuItem("Project Settings...")) {
+            m_showProjectSettings = true;
+        }
+        ImGui::Separator();
         if (ImGui::MenuItem("Exit", "Alt+F4")) {
             app().requestQuit();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+        // The labels say what will be undone, e.g. "Undo Move Crate".
+        const std::string undoLabel = m_undo.canUndo() ? "Undo " + m_undo.undoDescription() : "Undo";
+        const std::string redoLabel = m_undo.canRedo() ? "Redo " + m_undo.redoDescription() : "Redo";
+        if (ImGui::MenuItem(undoLabel.c_str(), "Ctrl+Z", false, canRecord() && m_undo.canUndo())) {
+            undo();
+        }
+        if (ImGui::MenuItem(redoLabel.c_str(), "Ctrl+Y", false, canRecord() && m_undo.canRedo())) {
+            redo();
+        }
+        if (!canRecord()) {
+            ImGui::TextDisabled("Stop play mode to undo");
+        }
+        ImGui::MenuItem("History", nullptr, &m_showHistory);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Preferences...")) {
+            m_showPreferences = true;
         }
         ImGui::EndMenu();
     }
@@ -323,8 +494,11 @@ void EditorLayer::drawMenuBar() {
         ImGui::MenuItem(kContent, nullptr, &m_showContent);
         ImGui::MenuItem(kConsole, nullptr, &m_showConsole);
         ImGui::MenuItem(kStats, nullptr, &m_showStats);
+        ImGui::MenuItem(kHistory, nullptr, &m_showHistory);
         ImGui::Separator();
-        ImGui::MenuItem("Light Icons", nullptr, &m_showLightIcons);
+        if (ImGui::MenuItem("Light Icons", nullptr, &m_prefs.showLightIcons)) {
+            m_prefsDirty = true;
+        }
         ImGui::MenuItem("ImGui Demo", nullptr, &m_showDemo);
         if (ImGui::MenuItem("Reset Layout")) {
             m_resetLayout = true;
@@ -335,8 +509,13 @@ void EditorLayer::drawMenuBar() {
         if (ImGui::MenuItem("Recompile Shaders")) {
             m_shaderRebuilder.rebuildNow();
         }
+        if (ImGui::MenuItem("Focus Selection", "F")) {
+            focusSelection();
+        }
         if (ImGui::MenuItem("Reset Camera")) {
             m_scene.camera = FlyCamera{};
+            applyPreferences();
+            m_scene.camera.moveSpeed = m_prefs.flySpeed;
         }
         ImGui::EndMenu();
     }
@@ -370,195 +549,6 @@ void EditorLayer::drawToolbar() {
     ImGui::EndDisabled();
 }
 
-void EditorLayer::drawViewport() {
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    if (ImGui::Begin(kViewport)) {
-        const ImVec2 origin = ImGui::GetCursorPos();  // top-left of the content area, below the tab bar
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        m_requestedViewportExtent = {static_cast<uint32_t>(std::max(1.0f, avail.x)),
-                                     static_cast<uint32_t>(std::max(1.0f, avail.y))};
-        if (m_viewportTexture != VK_NULL_HANDLE) {
-            ImGui::Image(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(m_viewportTexture)), avail);
-            m_viewportHovered = ImGui::IsItemHovered();
-            m_viewportFocused = ImGui::IsWindowFocused();
-            if (m_showLightIcons) {
-                drawLightIcons(ImGui::GetItemRectMin(), ImGui::GetItemRectSize());
-            }
-        }
-
-        ImGui::SetCursorPos(ImVec2(origin.x + 10, origin.y + 8));
-        if (m_playState != PlayState::Editing) {
-            ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.5f, 1.0f),
-                               m_playState == PlayState::Playing ? "PLAYING" : "PAUSED");
-        } else if (!m_cameraLooking) {
-            ImGui::TextDisabled("Hold right mouse to fly");
-        }
-    } else {
-        m_viewportHovered = false;
-        m_viewportFocused = false;
-    }
-    ImGui::End();
-    ImGui::PopStyleVar();
-}
-
-// Draws every light as an icon over the viewport image: a sun for directional
-// lights, a bulb for point lights and a bulb with a cone for spot lights. It's
-// a 2D overlay: 3D points are projected to pixels with the same matrices the
-// scene was rendered with, so the icons stay put as the camera moves. Icons
-// are always drawn on top (not hidden behind objects), like editor icons in
-// most engines, so every light can be found from anywhere.
-//
-// The selected light also shows its shape in the world: a point light's range
-// as three circles, a spot light's cone out to its range.
-void EditorLayer::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) {
-    if (imageSize.x < 1.0f || imageSize.y < 1.0f) {
-        return;
-    }
-    const FlyCamera& camera = m_scene.camera;
-    const glm::mat4 viewProj = camera.projection(imageSize.x / imageSize.y) * camera.view();
-
-    // World position -> viewport pixels. Returns false if the point is behind
-    // the camera. (The projection already flips Y for Vulkan, so NDC +Y is
-    // down, the same way as screen pixels.)
-    auto toScreen = [&](const glm::vec3& world, ImVec2& out) {
-        const glm::vec4 clip = viewProj * glm::vec4(world, 1.0f);
-        if (clip.w <= camera.nearPlane) {
-            return false;
-        }
-        const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-        out = ImVec2(imageMin.x + (ndc.x * 0.5f + 0.5f) * imageSize.x, imageMin.y + (ndc.y * 0.5f + 0.5f) * imageSize.y);
-        return true;
-    };
-
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    const ImU32 shadow = IM_COL32(0, 0, 0, 160);
-
-    // A 3D line, skipped if either end is behind the camera.
-    auto line3d = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color) {
-        ImVec2 pa;
-        ImVec2 pb;
-        if (toScreen(a, pa) && toScreen(b, pb)) {
-            draw->AddLine(pa, pb, color, 1.5f);
-        }
-    };
-    // A 2D arrow from `from` toward `to`, starting a little outside the icon.
-    auto arrow2d = [&](const ImVec2& from, const ImVec2& to, ImU32 color) {
-        const ImVec2 d(to.x - from.x, to.y - from.y);
-        const float pixels = std::sqrt(d.x * d.x + d.y * d.y);
-        if (pixels < 20.0f) {
-            return;  // pointing almost straight at or away from the camera
-        }
-        const ImVec2 u(d.x / pixels, d.y / pixels);
-        const ImVec2 start(from.x + u.x * 16.0f, from.y + u.y * 16.0f);
-        const ImVec2 left(to.x - u.x * 10.0f - u.y * 6.0f, to.y - u.y * 10.0f + u.x * 6.0f);
-        const ImVec2 right(to.x - u.x * 10.0f + u.y * 6.0f, to.y - u.y * 10.0f - u.x * 6.0f);
-        draw->AddLine(start, to, shadow, 4.0f);
-        draw->AddLine(start, to, color, 2.0f);
-        draw->AddTriangleFilled(to, left, right, color);
-    };
-
-    draw->PushClipRect(imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y), true);
-
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const bool canPoint = m_viewportHovered && !m_cameraLooking;
-    int hovered = -1;
-    float hoveredDist2 = 18.0f * 18.0f;
-
-    for (int i = 0; i < static_cast<int>(m_scene.lights.size()); ++i) {
-        const Light& light = m_scene.lights[static_cast<size_t>(i)];
-        ImVec2 center;
-        if (!toScreen(light.position, center)) {
-            continue;
-        }
-        const bool selected = i == m_selectedLight;
-        const glm::vec3 c = glm::clamp(light.color, 0.0f, 1.0f);
-        const ImU32 fill = light.enabled ? ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f))
-                                         : IM_COL32(90, 90, 90, 255);
-        const ImU32 ink = !light.enabled ? IM_COL32(150, 150, 150, 255)
-                          : selected     ? IM_COL32(255, 255, 255, 255)
-                                         : IM_COL32(255, 200, 40, 255);
-        const ImU32 shape = light.enabled ? IM_COL32(255, 200, 40, 170) : IM_COL32(150, 150, 150, 120);
-
-        const float len = glm::length(light.direction);
-        const glm::vec3 dir = len > 1e-4f ? light.direction / len : glm::vec3(0, -1, 0);
-
-        // The selected light's reach: exactly where the shader's light falls
-        // to zero (see lightReachOutline).
-        if (selected) {
-            for (const Polyline& line : lightReachOutline(light, camera.position)) {
-                for (size_t p = 1; p < line.size(); ++p) {
-                    line3d(line[p - 1], line[p], shape);
-                }
-            }
-        }
-
-        // Directional and spot lights point somewhere: show it with an arrow.
-        if (light.type != LightType::Point) {
-            ImVec2 tip;
-            if (toScreen(light.position + dir * 2.0f, tip)) {
-                arrow2d(center, tip, ink);
-            }
-        }
-
-        constexpr float kRadius = 8.0f;
-        if (light.type == LightType::Directional) {
-            // Sun: a disc with eight rays.
-            for (int r = 0; r < 8; ++r) {
-                const float a = static_cast<float>(r) * (3.14159265f / 4.0f);
-                const ImVec2 d(std::cos(a), std::sin(a));
-                const ImVec2 p0(center.x + d.x * (kRadius + 3.0f), center.y + d.y * (kRadius + 3.0f));
-                const ImVec2 p1(center.x + d.x * (kRadius + 8.0f), center.y + d.y * (kRadius + 8.0f));
-                draw->AddLine(p0, p1, shadow, 4.0f);
-                draw->AddLine(p0, p1, ink, 2.0f);
-            }
-        } else {
-            // Bulb: a disc with a soft glow ring around it.
-            draw->AddCircle(center, kRadius + 6.0f, shadow, 0, 4.0f);
-            draw->AddCircle(center, kRadius + 6.0f, ink, 0, 1.5f);
-        }
-        draw->AddCircleFilled(center, kRadius + 1.5f, shadow);
-        draw->AddCircleFilled(center, kRadius, fill);
-        draw->AddCircle(center, kRadius, ink, 0, 2.0f);
-        if (light.type == LightType::Spot) {
-            // A small cone mark inside the bulb tells spot from point at a glance.
-            draw->AddTriangleFilled(ImVec2(center.x, center.y - 4.0f), ImVec2(center.x - 4.5f, center.y + 4.0f),
-                                    ImVec2(center.x + 4.5f, center.y + 4.0f), ink);
-        }
-
-        const float mx = mouse.x - center.x;
-        const float my = mouse.y - center.y;
-        if (canPoint && mx * mx + my * my <= hoveredDist2) {
-            hovered = i;
-            hoveredDist2 = mx * mx + my * my;
-        }
-    }
-    draw->PopClipRect();
-
-    if (hovered < 0) {
-        return;
-    }
-    // Click an icon to select that light; hover to see exactly where it is.
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        m_selectedLight = hovered;
-        m_selected = -1;
-    }
-    const Light& light = m_scene.lights[static_cast<size_t>(hovered)];
-    ImGui::BeginTooltip();
-    ImGui::Text("%s  (%s light%s)", light.name.c_str(), lightTypeName(light.type), light.enabled ? "" : ", off");
-    ImGui::Text("%s %.2f, %.2f, %.2f", light.type == LightType::Directional ? "Icon at " : "Position", light.position.x,
-                light.position.y, light.position.z);
-    if (light.type != LightType::Point) {
-        ImGui::Text("Direction %.2f, %.2f, %.2f", light.direction.x, light.direction.y, light.direction.z);
-    }
-    if (light.type == LightType::Directional) {
-        ImGui::TextDisabled("Lights the whole scene from its direction;\nthe icon's position doesn't change the lighting.");
-    } else {
-        ImGui::Text("Range     %.1f", light.range);
-    }
-    ImGui::TextDisabled("Click to select");
-    ImGui::EndTooltip();
-}
-
 void EditorLayer::drawHierarchy() {
     if (ImGui::Begin(kHierarchy, &m_showHierarchy)) {
         if (ImGui::TreeNodeEx("Scene", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -571,8 +561,10 @@ void EditorLayer::drawHierarchy() {
                 ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i)), flags, "%s",
                                   m_scene.objects[static_cast<size_t>(i)].name.c_str());
                 if (ImGui::IsItemClicked()) {
-                    m_selected = i;
-                    m_selectedLight = -1;
+                    selectObject(i);
+                }
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    focusSelection();
                 }
             }
             ImGui::TreePop();
@@ -592,8 +584,7 @@ void EditorLayer::drawHierarchy() {
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) &&
                     ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    m_selectedLight = i;
-                    m_selected = -1;
+                    selectLight(i);
                 }
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", lightTypeName(light.type));
@@ -615,16 +606,13 @@ void EditorLayer::drawHierarchy() {
         if (ImGui::BeginPopup("AddLight")) {
             for (LightType type : {LightType::Directional, LightType::Point, LightType::Spot}) {
                 if (ImGui::MenuItem(lightTypeName(type))) {
-                    const glm::vec3 where = m_scene.camera.position + m_scene.camera.forward() * 4.0f;
-                    m_scene.lights.push_back(Light::make(type, where));
-                    m_selectedLight = static_cast<int>(m_scene.lights.size()) - 1;
-                    m_selected = -1;
+                    addLight(Light::make(type, m_scene.camera.position + m_scene.camera.forward() * 4.0f));
                 }
             }
             ImGui::EndPopup();
         }
         ImGui::Spacing();
-        ImGui::TextDisabled("Full entities and scene files: milestone 6.");
+        ImGui::TextDisabled("Double-click to focus. Full entities\nand scene files: milestone 6.");
     }
     ImGui::End();
 }
@@ -637,46 +625,75 @@ void EditorLayer::drawInspector() {
 
     if (m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size())) {
         SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
+        const SceneObject start = obj;  // as it was before this frame's changes
+        bool done = false;
         ImGui::SeparatorText(obj.name.c_str());
         ImGui::DragFloat3("Position", &obj.position.x, 0.05f);
+        done |= editFinished(m_editBeforeObject, start);
         ImGui::DragFloat3("Rotation", &obj.rotation.x, 0.5f, -360.0f, 360.0f, "%.1f");
+        done |= editFinished(m_editBeforeObject, start);
         ImGui::DragFloat("Scale", &obj.scale, 0.01f, 0.01f, 100.0f);
+        done |= editFinished(m_editBeforeObject, start);
         ImGui::ColorEdit3("Tint", &obj.tint.x);
+        done |= editFinished(m_editBeforeObject, start);
         ImGui::DragFloat("Spin (play)", &obj.spinSpeed, 0.5f, -720.0f, 720.0f, "%.0f deg/s");
+        done |= editFinished(m_editBeforeObject, start);
 
         const auto& textures = m_scene.textures();
         const int current = std::clamp(obj.texture, 0, static_cast<int>(textures.size()) - 1);
         if (ImGui::BeginCombo("Texture", textureLabel(textures[static_cast<size_t>(current)]).c_str())) {
             for (int i = 0; i < static_cast<int>(textures.size()); ++i) {
-                if (ImGui::Selectable(textureLabel(textures[static_cast<size_t>(i)]).c_str(), i == current)) {
+                if (ImGui::Selectable(textureLabel(textures[static_cast<size_t>(i)]).c_str(), i == current) &&
+                    i != current) {
                     obj.texture = i;
+                    m_editBeforeObject = start;  // a pick from a list is an edit on its own
+                    done = true;
                 }
             }
             ImGui::EndCombo();
         }
+        if (done) {
+            recordObjectEdit(m_selected, m_editBeforeObject, "Edit " + obj.name);
+        }
         ImGui::TextDisabled("Tip: double-click an image in the Content Browser to apply it.");
     } else if (m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size())) {
-        drawLightInspector(m_scene.lights[static_cast<size_t>(m_selectedLight)]);
+        drawLightInspector(m_selectedLight);
     } else {
-        ImGui::TextDisabled("Select an object or light in the Scene Hierarchy,\nor click a light's icon in the Viewport.");
+        ImGui::TextDisabled("Select an object or light: click it in the Viewport\nor in the Scene Hierarchy.");
     }
 
     ImGui::SeparatorText("Environment");
+    const Environment envStart{m_scene.ambient, m_scene.clearColor};
+    bool envDone = false;
     ImGui::SliderFloat("Ambient", &m_scene.ambient, 0.0f, 1.0f);
+    envDone |= editFinished(m_editBeforeEnvironment, envStart);
     ImGui::ColorEdit3("Clear color", &m_scene.clearColor.x);
+    envDone |= editFinished(m_editBeforeEnvironment, envStart);
+    if (envDone) {
+        recordEnvironmentEdit(m_editBeforeEnvironment);
+    }
 
+    // The editor camera is yours, not the scene's: not undoable, and its
+    // speed is remembered in your preferences.
     ImGui::SeparatorText("Camera");
     ImGui::SliderFloat("Field of view", &m_scene.camera.fovY, 20.0f, 110.0f, "%.0f deg");
-    ImGui::SliderFloat("Fly speed", &m_scene.camera.moveSpeed, 0.5f, 30.0f, "%.1f u/s");
+    if (ImGui::SliderFloat("Fly speed", &m_scene.camera.moveSpeed, 0.5f, 30.0f, "%.1f u/s")) {
+        m_prefs.flySpeed = m_scene.camera.moveSpeed;
+        m_prefsDirty = true;
+    }
     ImGui::Text("Position  %.2f, %.2f, %.2f", m_scene.camera.position.x, m_scene.camera.position.y,
                 m_scene.camera.position.z);
 
     ImGui::End();
 }
 
-void EditorLayer::drawLightInspector(Light& light) {
+void EditorLayer::drawLightInspector(int index) {
+    Light& light = m_scene.lights[static_cast<size_t>(index)];
+    const Light start = light;
+    bool done = false;
     ImGui::SeparatorText(light.name.c_str());
     ImGui::Checkbox("Enabled", &light.enabled);
+    done |= editFinished(m_editBeforeLight, start);
 
     if (ImGui::BeginCombo("Type", lightTypeName(light.type))) {
         for (LightType type : {LightType::Directional, LightType::Point, LightType::Spot}) {
@@ -691,6 +708,8 @@ void EditorLayer::drawLightInspector(Light& light) {
                     fresh.direction = light.direction;
                 }
                 light = fresh;
+                m_editBeforeLight = start;
+                done = true;
             }
         }
         ImGui::EndCombo();
@@ -708,36 +727,177 @@ void EditorLayer::drawLightInspector(Light& light) {
     }
 
     ImGui::ColorEdit3("Color", &light.color.x);
+    done |= editFinished(m_editBeforeLight, start);
     ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 100.0f, "%.2f");
+    done |= editFinished(m_editBeforeLight, start);
 
     if (light.type == LightType::Directional) {
         ImGui::DragFloat3("Icon position", &light.position.x, 0.05f);
+        done |= editFinished(m_editBeforeLight, start);
         ImGui::SetItemTooltip("Where the Viewport shows the light. A directional light has no real position,\n"
                               "so moving this doesn't change the lighting.");
     } else {
         ImGui::DragFloat3("Position", &light.position.x, 0.05f);
+        done |= editFinished(m_editBeforeLight, start);
     }
     if (light.type != LightType::Point) {
         ImGui::DragFloat3("Direction", &light.direction.x, 0.01f, -1.0f, 1.0f);
-        ImGui::SetItemTooltip("The way the light travels. Only its direction matters, not its length.");
+        done |= editFinished(m_editBeforeLight, start);
+        ImGui::SetItemTooltip("The way the light travels. Only its direction matters, not its length.\n"
+                              "Or press E and rotate it with the gizmo.");
     }
     if (light.type != LightType::Directional) {
         ImGui::DragFloat("Range", &light.range, 0.05f, 0.1f, 200.0f, "%.1f");
+        done |= editFinished(m_editBeforeLight, start);
         ImGui::SetItemTooltip("The light fades to nothing at this distance.");
     }
     if (light.type == LightType::Spot) {
         ImGui::DragFloat("Inner angle", &light.innerConeDegrees, 0.2f, 0.0f, 89.0f, "%.1f deg");
+        done |= editFinished(m_editBeforeLight, start);
         ImGui::SetItemTooltip("Full brightness inside this angle from the center of the cone.");
         ImGui::DragFloat("Outer angle", &light.outerConeDegrees, 0.2f, 1.0f, 89.0f, "%.1f deg");
+        done |= editFinished(m_editBeforeLight, start);
         ImGui::SetItemTooltip("The light fades out between the inner and outer angles.");
         light.innerConeDegrees = std::min(light.innerConeDegrees, light.outerConeDegrees);
+    }
+    if (done) {
+        recordLightEdit(index, m_editBeforeLight, "Edit " + light.name);
     }
 
     ImGui::Spacing();
     if (ImGui::Button("Delete Light")) {
-        m_scene.lights.erase(m_scene.lights.begin() + m_selectedLight);
-        m_selectedLight = -1;
+        deleteLight(index);
     }
+    ImGui::SetItemTooltip("Delete key");
+}
+
+void EditorLayer::drawHistory() {
+    if (ImGui::Begin(kHistory, &m_showHistory)) {
+        ImGui::TextDisabled("Click a step to go back (or forward) to it.");
+        ImGui::BeginDisabled(!canRecord());
+        // Row 0 is "the start"; row i (1-based) is the state after command i.
+        if (ImGui::Selectable("(start)", m_undo.cursor() == 0)) {
+            m_undo.jumpTo(0);
+        }
+        const auto& commands = m_undo.commands();
+        for (size_t i = 0; i < commands.size(); ++i) {
+            const bool undone = i >= m_undo.cursor();
+            ImGui::PushID(static_cast<int>(i));
+            if (undone) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            }
+            if (ImGui::Selectable(commands[i]->description().c_str(), m_undo.cursor() == i + 1)) {
+                m_undo.jumpTo(i + 1);
+            }
+            if (undone) {
+                ImGui::PopStyleColor();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+
+void EditorLayer::drawPreferences() {
+    ImGui::SetNextWindowSize(ImVec2(460, 0), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Preferences", &m_showPreferences)) {
+        bool changed = false;
+        ImGui::SeparatorText("Camera");
+        if (ImGui::SliderFloat("Fly speed", &m_prefs.flySpeed, 0.5f, 30.0f, "%.1f u/s")) {
+            m_scene.camera.moveSpeed = m_prefs.flySpeed;
+            changed = true;
+        }
+        changed |= ImGui::SliderFloat("Look sensitivity", &m_prefs.lookSensitivity, 0.02f, 0.5f, "%.2f deg/px");
+        changed |= ImGui::SliderFloat("Orbit sensitivity", &m_prefs.orbitSensitivity, 0.05f, 1.0f, "%.2f deg/px");
+        changed |= ImGui::Checkbox("Invert Y", &m_prefs.invertY);
+
+        ImGui::SeparatorText("Gizmo snapping");
+        changed |= ImGui::Checkbox("Snap by default", &m_prefs.snap);
+        ImGui::SetItemTooltip("Hold Ctrl while dragging to do the opposite.");
+        changed |= ImGui::DragFloat("Move step", &m_prefs.translateSnap, 0.01f, 0.01f, 10.0f, "%.2f");
+        changed |= ImGui::DragFloat("Rotate step", &m_prefs.rotateSnap, 0.5f, 1.0f, 90.0f, "%.1f deg");
+        changed |= ImGui::DragFloat("Scale step", &m_prefs.scaleSnap, 0.01f, 0.01f, 2.0f, "%.2f");
+
+        ImGui::SeparatorText("Interface");
+        int theme = static_cast<int>(m_prefs.theme);
+        if (ImGui::Combo("Theme", &theme, "Dark\0Light\0Classic\0")) {
+            m_prefs.theme = static_cast<Preferences::Theme>(theme);
+            changed = true;
+        }
+        // Applying a new scale mid-drag would fight the slider, so wait until it's released.
+        ImGui::SliderFloat("UI scale", &m_prefs.uiScale, 0.75f, 2.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            changed = true;
+        }
+        changed |= ImGui::Checkbox("Show light icons", &m_prefs.showLightIcons);
+        changed |= ImGui::SliderInt("Undo steps kept", &m_prefs.undoLimit, 10, 1000);
+
+        if (changed) {
+            applyPreferences();
+            m_prefsDirty = true;
+        }
+        ImGui::Spacing();
+        ImGui::TextDisabled("Saved automatically to\n%s", m_prefsPath.string().c_str());
+        if (ImGui::Button("Restore defaults")) {
+            m_prefs = Preferences{};
+            m_scene.camera.moveSpeed = m_prefs.flySpeed;
+            applyPreferences();
+            m_prefsDirty = true;
+        }
+    }
+    ImGui::End();
+}
+
+void EditorLayer::drawProjectSettings() {
+    ImGui::SetNextWindowSize(ImVec2(460, 0), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Project Settings", &m_showProjectSettings)) {
+        ImGui::TextDisabled("Shared by everyone on the project: saved in\n%s",
+                            (m_projectDir / ProjectSettings::kFileName).string().c_str());
+        ImGui::SeparatorText("Project");
+        if (ImGui::InputText("Name", m_projectNameBuffer, sizeof(m_projectNameBuffer))) {
+            m_project.name = m_projectNameBuffer;
+        }
+        static constexpr const char* kGames[] = {"demo3d", "gem-arena", "sprite-stress"};
+        if (ImGui::BeginCombo("Runtime game", m_project.game.c_str())) {
+            for (const char* game : kGames) {
+                if (ImGui::Selectable(game, m_project.game == game)) {
+                    m_project.game = game;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Which built-in game AdventureRuntime plays for this project\n"
+                              "(until projects carry their own scripts, milestone 8).");
+
+        ImGui::SeparatorText("Runtime");
+        ImGui::InputInt("Window width", &m_project.windowWidth);
+        ImGui::InputInt("Window height", &m_project.windowHeight);
+        m_project.windowWidth = std::clamp(m_project.windowWidth, 320, 7680);
+        m_project.windowHeight = std::clamp(m_project.windowHeight, 240, 4320);
+        ImGui::Checkbox("V-sync", &m_project.vsync);
+        ImGui::SliderInt("Fixed updates per second", &m_project.fixedUpdateHz, 10, 240);
+        ImGui::SetItemTooltip("How often gameplay steps (Layer::onFixedUpdate) run.\n"
+                              "Takes effect the next time the editor or runtime starts.");
+
+        ImGui::Spacing();
+        if (ImGui::Button("Save")) {
+            if (m_project.save(m_projectDir)) {
+                log::info("Saved {}", (m_projectDir / ProjectSettings::kFileName).string());
+                app().window()->setTitle("AdventureEditor | " + m_project.name);
+            } else {
+                log::error("Could not save {}", (m_projectDir / ProjectSettings::kFileName).string());
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Revert")) {
+            std::string error;
+            m_project = ProjectSettings{};
+            m_project.load(m_projectDir, error);
+            std::strncpy(m_projectNameBuffer, m_project.name.c_str(), sizeof(m_projectNameBuffer) - 1);
+        }
+    }
+    ImGui::End();
 }
 
 void EditorLayer::drawConsole() {
@@ -771,6 +931,7 @@ void EditorLayer::drawStats(const FrameContext& frame) {
         ImGui::Text("Frame: %llu", static_cast<unsigned long long>(frame.frameNumber));
         ImGui::Text("Draw calls: %zu", m_drawList.size());
         ImGui::Text("Textures: %zu", m_scene.textures().size());
+        ImGui::Text("Undo steps: %zu", m_undo.commands().size());
         ImGui::Text("Viewport: %u x %u", m_viewportTarget->extent.width, m_viewportTarget->extent.height);
         ImGui::Text("Window: %u x %u", frame.swapchainExtent.width, frame.swapchainExtent.height);
     }

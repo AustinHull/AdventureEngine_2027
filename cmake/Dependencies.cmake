@@ -87,7 +87,17 @@ if(AE_BUILD_EDITOR)
         GIT_TAG        v1.93.1-docking
         GIT_SHALLOW    TRUE
         SYSTEM)
-    FetchContent_MakeAvailable(imgui)
+    # ImGuizmo: 3D move/rotate/scale gizmos drawn with ImGui (editor only).
+    FetchContent_Declare(imguizmo
+        GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+        GIT_TAG        1.10
+        GIT_SHALLOW    TRUE
+        # Its own CMake build expects a different ImGui setup; we only need the
+        # source. A SOURCE_SUBDIR without a CMakeLists.txt makes FetchContent
+        # download it without configuring it.
+        SOURCE_SUBDIR  no-cmake
+        SYSTEM)
+    FetchContent_MakeAvailable(imgui imguizmo)
 
     add_library(ae_imgui STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
@@ -96,10 +106,12 @@ if(AE_BUILD_EDITOR)
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
-        ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
+        ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
     target_include_directories(ae_imgui SYSTEM PUBLIC
         ${imgui_SOURCE_DIR}
-        ${imgui_SOURCE_DIR}/backends)
+        ${imgui_SOURCE_DIR}/backends
+        ${imguizmo_SOURCE_DIR}/src)
     # The Vulkan backend must not use static prototypes: we load everything via volk.
     target_compile_definitions(ae_imgui PUBLIC IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
     target_link_libraries(ae_imgui PUBLIC SDL3::SDL3-static volk::volk_headers)

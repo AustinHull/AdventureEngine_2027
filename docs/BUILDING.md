@@ -120,6 +120,18 @@ cmake --build --preset release
 
 Then run the editor or runtime and connect the **Tracy profiler** to it. Use the same version that `cmake/Dependencies.cmake` pins (v0.15.1): download a release from <https://github.com/wolfpld/tracy/releases> on Windows, or build `profiler/` from the Tracy source on Linux. The client only collects data while a profiler is connected, so a profiling build is safe to leave running. Profile release builds: debug builds are much slower and give a misleading picture.
 
+## Settings files
+
+| File | What | Shared? |
+|---|---|---|
+| `<project>/project.ini` | Project name, which game the runtime plays, window size, v-sync, fixed update rate | Yes: commit it with the project |
+| Editor preferences | Camera speed and sensitivity, invert Y, snapping steps, theme, UI scale, undo limit | No: per user, in SDL's preference folder (`~/.local/share/AdventureEngine/AdventureEditor/preferences.ini` on Linux, `%APPDATA%\AdventureEngine\AdventureEditor\` on Windows) |
+| `build/<preset>/bin/editor_layout.ini` | Dear ImGui's panel layout | No: delete it (or View > Reset Layout) to get the default layout back |
+
+Both `.ini` files are plain text and fine to edit by hand; unknown or broken values fall back to the defaults.
+
+On Linux, many desktops (Cinnamon, GNOME, KDE by default) use Alt + drag to move windows, so the editor's Alt + left drag orbit never arrives. Use Shift + middle drag instead, or change the window manager's modifier key.
+
 ## Validation layers
 
 Debug builds turn on `VK_LAYER_KHRONOS_validation` when it is installed. It is the single most useful Vulkan debugging tool: it checks every API call and prints errors to the console (and the editor's Console panel). If it is missing, the engine logs a warning and keeps running without it.

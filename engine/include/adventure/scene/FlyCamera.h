@@ -45,7 +45,22 @@ public:
     void update(float dt, const FlyCameraInput& input);
 
     glm::vec3 forward() const;
+    glm::vec3 right() const;  // horizontal, perpendicular to forward
+    glm::vec3 up() const;     // perpendicular to forward and right
     glm::mat4 view() const;
+
+    // Editor-style controls. All keep the camera level (no roll).
+    // Turns to face `target` from where the camera is.
+    void lookAt(const glm::vec3& target);
+    // Circles around `pivot` at the same distance, by yaw/pitch degrees.
+    void orbit(const glm::vec3& pivot, float yawDegrees, float pitchDegrees);
+    // Slides sideways and up/down, in world units, without turning.
+    void pan(float rightAmount, float upAmount);
+    // Moves along the view direction (positive = forward).
+    void dolly(float amount) { position += forward() * amount; }
+    // Places the camera to frame a sphere (center, radius), keeping its
+    // direction: the sphere just fits the vertical field of view.
+    void frame(const glm::vec3& center, float radius);
     // Vulkan's clip space has +Y down and depth 0..1, so the projection flips
     // Y. (GLM_FORCE_DEPTH_ZERO_TO_ONE handles the depth range.)
     glm::mat4 projection(float aspect) const;
