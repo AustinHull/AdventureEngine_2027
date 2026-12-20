@@ -173,6 +173,12 @@ void EditorLayer::applyPreferences() {
 }
 
 void EditorLayer::selectObject(int index) {
+    // Static scenery can't be selected, so it can't be edited either: every
+    // way of selecting (clicks, the Hierarchy, undo) goes through here.
+    if (index >= 0 && index < static_cast<int>(m_scene.objects.size()) &&
+        m_scene.objects[static_cast<size_t>(index)].isStatic) {
+        index = -1;
+    }
     m_selected = index;
     m_selectedLight = -1;
 }
@@ -555,11 +561,20 @@ void EditorLayer::drawHierarchy() {
             for (int i = 0; i < static_cast<int>(m_scene.objects.size()); ++i) {
                 ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
                                            ImGuiTreeNodeFlags_SpanAvailWidth;
+                const SceneObject& obj = m_scene.objects[static_cast<size_t>(i)];
                 if (i == m_selected) {
                     flags |= ImGuiTreeNodeFlags_Selected;
                 }
-                ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i)), flags, "%s",
-                                  m_scene.objects[static_cast<size_t>(i)].name.c_str());
+                if (obj.isStatic) {
+                    // Listed so you can see it's there, but greyed out and not selectable.
+                    ImGui::BeginDisabled();
+                    ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i)), flags, "%s  (static)",
+                                      obj.name.c_str());
+                    ImGui::EndDisabled();
+                    ImGui::SetItemTooltip("Static scenery: it can't be selected or edited.");
+                    continue;
+                }
+                ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i)), flags, "%s", obj.name.c_str());
                 if (ImGui::IsItemClicked()) {
                     selectObject(i);
                 }
@@ -623,7 +638,8 @@ void EditorLayer::drawInspector() {
         return;
     }
 
-    if (m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size())) {
+    if (m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size()) &&
+        !m_scene.objects[static_cast<size_t>(m_selected)].isStatic) {
         SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
         const SceneObject start = obj;  // as it was before this frame's changes
         bool done = false;

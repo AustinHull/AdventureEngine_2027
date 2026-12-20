@@ -70,7 +70,7 @@ bool DemoScene::init(VulkanContext& ctx, MeshPass& pass, const std::filesystem::
     if (crateKtx < 0) crateKtx = crate;
 
     objects = {
-        {"Ground", PrimitiveMesh::Plane, grid, {0, 0, 0}, {0, 0, 0}, 1.0f, {1, 1, 1, 1}, 0.0f},
+        {"Ground", PrimitiveMesh::Plane, grid, {0, 0, 0}, {0, 0, 0}, 1.0f, {1, 1, 1, 1}, 0.0f, /*isStatic=*/true},
         {"Crate", PrimitiveMesh::Cube, crate, {0, 0.75f, 0}, {0, 20, 0}, 1.5f, {1, 1, 1, 1}, 25.0f},
         {"Crate (small)", PrimitiveMesh::Cube, crateKtx, {-2.5f, 0.5f, 1.0f}, {0, -15, 0}, 1.0f, {1, 1, 1, 1}, -40.0f},
         {"Crate (tinted)", PrimitiveMesh::Cube, crate, {2.6f, 0.6f, -0.8f}, {0, 35, 0}, 1.2f, {0.7f, 0.85f, 1.0f, 1}, 60.0f},
@@ -130,7 +130,9 @@ void DemoScene::buildDrawList(std::vector<DrawItem>& out) const {
             .texture = m_textures[static_cast<size_t>(index)].bindlessIndex,
             .model = obj.transform(),
             .tint = obj.tint,
-            .id = static_cast<uint32_t>(i) + 1,  // object index + 1; 0 means "nothing"
+            // Object index + 1. 0 means "nothing here": static objects get it
+            // too, so clicking them picks nothing, like empty space.
+            .id = obj.isStatic ? 0u : static_cast<uint32_t>(i) + 1,
         });
     }
 }

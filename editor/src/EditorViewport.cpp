@@ -133,9 +133,7 @@ void EditorLayer::updateCamera(float dt) {
 // What orbiting circles around: the selection, or a point ahead of the camera.
 glm::vec3 EditorLayer::orbitPivot() const {
     if (m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size())) {
-        const SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
-        return obj.mesh == PrimitiveMesh::Plane ? m_scene.camera.position + m_scene.camera.forward() * 8.0f
-                                                : obj.position;
+        return m_scene.objects[static_cast<size_t>(m_selected)].position;
     }
     if (m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size())) {
         return m_scene.lights[static_cast<size_t>(m_selectedLight)].position;
@@ -326,7 +324,8 @@ void EditorLayer::drawViewportToolbar(const ImVec2& origin) {
 // The selected object's box, so you can see what's selected (and where the
 // ground plane ends).
 void EditorLayer::drawSelectionBox(const ImVec2& imageMin, const ImVec2& imageSize) {
-    if (m_selected < 0 || m_selected >= static_cast<int>(m_scene.objects.size())) {
+    if (m_selected < 0 || m_selected >= static_cast<int>(m_scene.objects.size()) ||
+        m_scene.objects[static_cast<size_t>(m_selected)].isStatic) {
         return;
     }
     const SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
@@ -361,7 +360,8 @@ void EditorLayer::drawSelectionBox(const ImVec2& imageMin, const ImVec2& imageSi
 // (only the part the current mode changes, so moving never adds rounding
 // noise to the rotation) and record one undo step per drag.
 void EditorLayer::drawGizmo(const ImVec2& imageMin, const ImVec2& imageSize) {
-    const bool objectSelected = m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size());
+    const bool objectSelected = m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size()) &&
+                                !m_scene.objects[static_cast<size_t>(m_selected)].isStatic;
     const bool lightSelected = m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size());
     if ((!objectSelected && !lightSelected) || m_playState == PlayState::Playing) {
         m_gizmoWasUsing = false;
@@ -466,7 +466,7 @@ void EditorLayer::processPickResult(const FrameContext& frame) {
     m_pickWaiting = false;
     const uint32_t id = m_picking.result(m_pickSlot);
     if (id == 0) {
-        selectObject(-1);  // clicked empty space
+        selectObject(-1);  // clicked empty space (or static scenery, which has no ID)
     } else if (id <= m_scene.objects.size()) {
         selectObject(static_cast<int>(id) - 1);
     }

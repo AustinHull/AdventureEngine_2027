@@ -30,6 +30,9 @@ struct SceneObject {
     float scale = 1.0f;        // uniform for now (see mesh.vert)
     glm::vec4 tint{1.0f};
     float spinSpeed = 0.0f;  // degrees/second around Y, applied by update()
+    // Static scenery (like the ground): drawn, but the editor won't select,
+    // move, rotate, scale or otherwise edit it, and clicks pass through it.
+    bool isStatic = false;
 
     glm::mat4 transform() const;
     // Half the size of the unscaled mesh on each axis (for selection boxes
