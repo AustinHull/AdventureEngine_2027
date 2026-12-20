@@ -58,7 +58,7 @@ void BindlessTextures::init(VulkanContext& ctx, VkSampler sampler) {
     AE_VK_CHECK(vkAllocateDescriptorSets(device, &allocInfo, &m_set));
 }
 
-uint32_t BindlessTextures::add(const Texture& texture) {
+uint32_t BindlessTextures::add(const Texture& texture, VkSampler sampler) {
     uint32_t slot = kInvalid;
     if (!m_freeSlots.empty()) {
         slot = m_freeSlots.back();
@@ -71,7 +71,7 @@ uint32_t BindlessTextures::add(const Texture& texture) {
     }
 
     VkDescriptorImageInfo info{
-        .sampler = m_sampler,
+        .sampler = sampler != VK_NULL_HANDLE ? sampler : m_sampler,
         .imageView = texture.view,
         .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
     };

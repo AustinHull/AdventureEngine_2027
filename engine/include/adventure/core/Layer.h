@@ -50,6 +50,7 @@ public:
 protected:
     // The Application this layer is pushed onto: the window, Vulkan, input.
     Application& app() { return *m_app; }
+    const Application& app() const { return *m_app; }
 
 private:
     friend class LayerStack;

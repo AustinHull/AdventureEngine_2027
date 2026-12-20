@@ -37,7 +37,9 @@ public:
 
     // Loads .ktx2 files through the KTX2 reader, and PNG/JPG/TGA/BMP via
     // stb_image (`srgb` only applies to the latter; KTX2 says its own format).
-    bool loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb = true);
+    // `mipmaps` = false for pixel art and atlases, where averaging texels
+    // would bleed neighbouring sprites into each other.
+    bool loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb = true, bool mipmaps = true);
 
     // Magenta/black checkerboard: the engine's "missing texture".
     bool createFallback(VulkanContext& ctx);

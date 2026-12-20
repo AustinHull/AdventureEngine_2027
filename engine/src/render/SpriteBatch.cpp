@@ -1,0 +1,256 @@
+#include "adventure/render/SpriteBatch.h"
+
+#include "adventure/core/Log.h"
+#include "adventure/core/Paths.h"
+#include "adventure/core/Profile.h"
+#include "adventure/render/BindlessTextures.h"
+#include "adventure/render/DeletionQueue.h"
+#include "adventure/render/PipelineBuilder.h"
+#include "adventure/render/RenderTarget.h"
+#include "adventure/render/VkUtils.h"
+#include "adventure/render/VulkanContext.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <numeric>
+
+namespace ae {
+
+// ---------------------------------------------------------------------------
+// SpriteList
+// ---------------------------------------------------------------------------
+
+void SpriteList::begin(const glm::mat4& viewProjection) {
+    m_groups.push_back({viewProjection, static_cast<uint32_t>(m_instances.size()), 0});
+}
+
+void SpriteList::draw(const Sprite& sprite) {
+    if (m_groups.empty()) {
+        begin(glm::mat4(1.0f));  // no camera given: draw in clip space
+    }
+    m_instances.push_back(SpriteInstance{
+        .position = sprite.position,
+        .size = sprite.size,
+        .uv = sprite.uv,
+        .color = sprite.color,
+        .rotation = sprite.rotation,
+        .msdfRange = sprite.msdfRange,
+        .texture = sprite.texture,
+        .pad = 0,
+    });
+    m_orders.push_back(sprite.order);
+    ++m_groups.back().count;
+}
+
+void SpriteList::finish() {
+    std::vector<uint32_t> index;
+    std::vector<SpriteInstance> sorted;
+    std::vector<float> sortedOrders;
+    for (const Group& group : m_groups) {
+        const auto begin = m_orders.begin() + group.first;
+        if (group.count < 2 || std::is_sorted(begin, begin + group.count)) {
+            continue;  // already in order: nothing to do (common when every sprite uses order 0)
+        }
+        // Sort this group's sprites by order. stable_sort keeps equal orders
+        // in the order they were drawn, so "draw later = on top" still holds.
+        index.resize(group.count);
+        std::iota(index.begin(), index.end(), group.first);
+        std::stable_sort(index.begin(), index.end(), [&](uint32_t a, uint32_t b) { return m_orders[a] < m_orders[b]; });
+        sorted.clear();
+        sortedOrders.clear();
+        for (uint32_t i : index) {
+            sorted.push_back(m_instances[i]);
+            sortedOrders.push_back(m_orders[i]);
+        }
+        std::copy(sorted.begin(), sorted.end(), m_instances.begin() + group.first);
+        std::copy(sortedOrders.begin(), sortedOrders.end(), m_orders.begin() + group.first);
+    }
+}
+
+void SpriteList::clear() {
+    m_groups.clear();
+    m_instances.clear();
+    m_orders.clear();
+}
+
+// ---------------------------------------------------------------------------
+// SpriteBatch
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct PushConstants {
+    glm::mat4 viewProjection;
+};
+
+}  // namespace
+
+SpriteBatch::~SpriteBatch() {
+    destroy();
+}
+
+bool SpriteBatch::init(VulkanContext& ctx, BindlessTextures& textures) {
+    m_ctx = &ctx;
+    m_textures = &textures;
+
+    const VkDescriptorSetLayout setLayout = textures.layout();
+    VkPushConstantRange push{
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .offset = 0,
+        .size = sizeof(PushConstants),
+    };
+    VkPipelineLayoutCreateInfo layoutInfo{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1,
+        .pSetLayouts = &setLayout,
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &push,
+    };
+    AE_VK_CHECK(vkCreatePipelineLayout(ctx.device, &layoutInfo, nullptr, &m_layout));
+
+    // One instance buffer per frame in flight: the CPU fills frame N+1's while
+    // the GPU may still be drawing frame N.
+    for (GpuBuffer& buffer : m_instanceBuffers) {
+        if (!buffer.create(ctx, sizeof(SpriteInstance) * kMaxSprites, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                           MemoryUsage::CpuToGpu)) {
+            return false;
+        }
+    }
+
+    m_pipeline = buildPipeline();
+    m_shaderWatcher.watch(paths::shader("sprite.vert"));
+    m_shaderWatcher.watch(paths::shader("sprite.frag"));
+    return m_pipeline != VK_NULL_HANDLE;
+}
+
+VkPipeline SpriteBatch::buildPipeline() {
+    VkDevice device = m_ctx->device;
+    VkShaderModule vert = vk::loadShaderModule(device, paths::shader("sprite.vert"));
+    VkShaderModule frag = vk::loadShaderModule(device, paths::shader("sprite.frag"));
+
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (vert != VK_NULL_HANDLE && frag != VK_NULL_HANDLE) {
+        // A single binding that advances once per *instance*, not per vertex:
+        // all 6 vertices of a quad read the same SpriteInstance.
+        pipeline = PipelineBuilder()
+                       .shaders(vert, frag)
+                       .vertexInput({{0, sizeof(SpriteInstance), VK_VERTEX_INPUT_RATE_INSTANCE}},
+                                    {
+                                        {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, position)},
+                                        {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, uv)},
+                                        {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, color)},
+                                        {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(SpriteInstance, rotation)},
+                                        {4, 0, VK_FORMAT_R32_UINT, offsetof(SpriteInstance, texture)},
+                                    })
+                       .alphaBlend()
+                       .colorFormat(RenderTarget::kFormat)
+                       .layout(m_layout)
+                       .build(device);
+    }
+    vkDestroyShaderModule(device, vert, nullptr);
+    vkDestroyShaderModule(device, frag, nullptr);
+    return pipeline;
+}
+
+void SpriteBatch::reloadShadersIfChanged(DeletionQueue& deletions) {
+    if (!m_shaderWatcher.poll()) {
+        return;
+    }
+    VkPipeline fresh = buildPipeline();
+    if (fresh == VK_NULL_HANDLE) {
+        log::warn("Sprite shader reload failed; keeping the previous pipeline");
+        return;
+    }
+    deletions.push([device = m_ctx->device, old = m_pipeline] { vkDestroyPipeline(device, old, nullptr); });
+    m_pipeline = fresh;
+    log::info("Reloaded sprite shaders");
+}
+
+void SpriteBatch::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const glm::vec4* clearColor) {
+    AE_PROFILE_FUNCTION();
+    m_list.finish();
+    const auto& instances = m_list.instances();
+    const uint32_t total = static_cast<uint32_t>(std::min<size_t>(instances.size(), kMaxSprites));
+    if (instances.size() > kMaxSprites && !m_warnedFull) {
+        log::warn("SpriteBatch: {} sprites in one frame; only the first {} are drawn", instances.size(), kMaxSprites);
+        m_warnedFull = true;
+    }
+    // Safe to overwrite: this frame slot's fence has signaled.
+    if (total > 0) {
+        m_instanceBuffers[frameIndex].write(instances.data(), total * sizeof(SpriteInstance));
+    }
+
+    target.transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo color{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = target.view,
+        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        .loadOp = clearColor != nullptr ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+    };
+    if (clearColor != nullptr) {
+        color.clearValue.color = {{clearColor->r, clearColor->g, clearColor->b, clearColor->a}};
+    }
+    VkRenderingInfo renderInfo{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+        .renderArea = {{0, 0}, target.extent},
+        .layerCount = 1,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &color,
+    };
+    vkCmdBeginRendering(cmd, &renderInfo);
+
+    VkViewport vp{
+        .x = 0.0f,
+        .y = 0.0f,
+        .width = static_cast<float>(target.extent.width),
+        .height = static_cast<float>(target.extent.height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    VkRect2D scissor{{0, 0}, target.extent};
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+    m_lastDraws = 0;
+    if (total > 0) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
+        const VkDescriptorSet set = m_textures->set();
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &set, 0, nullptr);
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(cmd, 0, 1, &m_instanceBuffers[frameIndex].buffer, &offset);
+
+        for (const SpriteList::Group& group : m_list.groups()) {
+            if (group.count == 0 || group.first >= total) {
+                continue;
+            }
+            const uint32_t count = std::min(group.count, total - group.first);
+            PushConstants pc{group.viewProjection};
+            vkCmdPushConstants(cmd, m_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pc), &pc);
+            // 6 vertices (two triangles) per quad, `count` quads, starting at
+            // this group's first instance.
+            vkCmdDraw(cmd, 6, count, 0, group.first);
+            ++m_lastDraws;
+        }
+    }
+    vkCmdEndRendering(cmd);
+
+    m_lastSprites = total;
+    m_list.clear();
+}
+
+void SpriteBatch::destroy() {
+    if (m_ctx == nullptr) {
+        return;
+    }
+    vkDestroyPipeline(m_ctx->device, m_pipeline, nullptr);
+    vkDestroyPipelineLayout(m_ctx->device, m_layout, nullptr);
+    for (GpuBuffer& buffer : m_instanceBuffers) {
+        buffer.destroy();
+    }
+    m_pipeline = VK_NULL_HANDLE;
+    m_layout = VK_NULL_HANDLE;
+    m_ctx = nullptr;
+}
+
+}  // namespace ae

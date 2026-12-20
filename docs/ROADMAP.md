@@ -37,12 +37,12 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Unit tests with doctest, run by ctest on Linux and Windows CI
 - [x] Golden-image test: headless render compared with `tests/golden/scene.png` on lavapipe in CI
 
-## 4. 2D renderer
+## 4. 2D renderer ✅
 
-- [ ] Sprite batcher (one draw for thousands of sprites)
-- [ ] Texture atlases, orthographic camera, tilemaps
-- [ ] Text rendering (MSDF fonts)
-- [ ] **Ship a tiny 2D game** in the runtime
+- [x] Sprite batcher: one instanced draw per camera group, bindless textures per sprite, stable sort by draw order (20,000 sprites in 1.4 ms on a GTX 1650, release build)
+- [x] Texture atlases (`.atlas` files), orthographic `Camera2D`, tilemaps with slide-along-walls collision
+- [x] Text rendering with MSDF fonts (`tools/bake_font.py` drives msdf-atlas-gen; Noto Sans Bold sample font)
+- [x] **Ship a tiny 2D game** in the runtime: Gem Arena (`--game gem-arena`), with an attract mode and its own golden-image test
 
 ## 5. Editor foundations
 
@@ -71,6 +71,7 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [ ] Lua (sol2) bindings for entities, components and input
 - [ ] Script components, hot-reload on save
 - [ ] Sandboxing and error reporting into the Console
+- [ ] Move Gem Arena out of the runtime into a project of its own (needs scenes and scripting)
 
 ## 9. 3D rendering
 

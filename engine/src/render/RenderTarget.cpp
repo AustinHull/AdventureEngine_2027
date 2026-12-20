@@ -89,4 +89,11 @@ void RenderTarget::destroy() {
     layout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
+void RenderTarget::presentTo(VkCommandBuffer cmd, VkImage swapchainImage, VkExtent2D swapchainExtent) {
+    transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    vk::transitionImage(cmd, swapchainImage, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vk::blitImage(cmd, image, extent, swapchainImage, swapchainExtent);
+    vk::transitionImage(cmd, swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+}
+
 }  // namespace ae

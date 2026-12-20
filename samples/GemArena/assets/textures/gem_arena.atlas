@@ -1,0 +1,23 @@
+# Gem Arena sprites, drawn by tools/make_gem_arena_art.py
+texture gem_arena.png 144 54
+sprite floor_0 1 1 16 16
+sprite floor_1 19 1 16 16
+sprite floor_2 37 1 16 16
+sprite wall 55 1 16 16
+sprite player_down_0 73 1 16 16
+sprite player_down_1 91 1 16 16
+sprite player_up_0 109 1 16 16
+sprite player_up_1 127 1 16 16
+sprite player_side_0 1 19 16 16
+sprite player_side_1 19 19 16 16
+sprite slime_0 37 19 16 16
+sprite slime_1 55 19 16 16
+sprite gem_0 73 19 16 16
+sprite gem_1 91 19 16 16
+sprite gem_2 109 19 16 16
+sprite gem_3 127 19 16 16
+sprite heart_full 1 37 16 16
+sprite heart_empty 19 37 16 16
+sprite spark 37 37 16 16
+sprite shadow 55 37 16 16
+sprite white 73 37 16 16
