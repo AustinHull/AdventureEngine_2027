@@ -34,8 +34,9 @@ public:
     void init(VulkanContext& ctx, VkSampler sampler);
     void destroy();
 
-    // Writes the texture into a free slot and returns its index.
-    uint32_t add(const Texture& texture);
+    // Writes the texture into a free slot and returns its index. `sampler`
+    // overrides the default from init(), e.g. nearest filtering for pixel art.
+    uint32_t add(const Texture& texture, VkSampler sampler = VK_NULL_HANDLE);
     // Frees a slot. Only call once no in-flight frame can sample it
     // (queue it on Application::deferredDeletes()).
     void remove(uint32_t index);

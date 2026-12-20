@@ -1,15 +1,18 @@
 // AdventureRuntime: the player that runs a game built with the engine.
 //
-// Right now it renders the demo scene (textured, lit crates on a grid). Later
-// it will load a packaged project (scenes, assets, scripts) exported from the
-// editor.
+// It runs one of the built-in samples, chosen with --game:
+//   demo3d         the 3D demo scene: textured, lit crates on a grid (default)
+//   gem-arena      a small 2D game: collect gems, avoid slimes
+//   sprite-stress  thousands of sprites through one SpriteBatch (--sprites N)
+// Later it will load a packaged project (scenes, assets, scripts) exported
+// from the editor.
 //
 // Controls: hold the right mouse button to look; WASD move, Q/E down/up, Shift fast.
 //           Gamepad: left stick move, right stick look, triggers down/up, stick click fast.
 //           F12 saves screenshot.png; Esc quits.
 //
 // Usage:
-//   AdventureRuntime [--project <dir>]
+//   AdventureRuntime [--game demo3d|gem-arena|sprite-stress] [--project <dir>] [--sprites N]
 //   AdventureRuntime --headless --frames 60 --screenshot out.png
 //   AdventureRuntime --no-vsync --validation | --no-validation
 
@@ -21,11 +24,15 @@
 #include <adventure/render/VkUtils.h>
 #include <adventure/scene/DemoScene.h>
 
+#include "GemArenaLayer.h"
+#include "SpriteStressLayer.h"
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
 #include <charconv>
 #include <filesystem>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -34,7 +41,9 @@ struct RuntimeOptions {
     ae::ApplicationDesc app;
     uint64_t maxFrames = 0;  // 0 = run until closed
     std::filesystem::path screenshotPath;
-    std::filesystem::path projectDir = AE_DEFAULT_PROJECT_DIR;
+    std::filesystem::path projectDir;  // empty: the chosen game's sample project
+    std::string game = "demo3d";
+    uint32_t sprites = 20000;
 };
 
 // The game: the demo scene, a fly camera, and presenting to the window.
@@ -152,6 +161,11 @@ bool parseArgs(int argc, char** argv, RuntimeOptions& out) {
             out.screenshotPath = argv[++i];
         } else if (arg == "--project" && hasValue) {
             out.projectDir = argv[++i];
+        } else if (arg == "--game" && hasValue) {
+            out.game = argv[++i];
+        } else if (arg == "--sprites" && hasValue) {
+            const std::string_view v = argv[++i];
+            std::from_chars(v.data(), v.data() + v.size(), out.sprites);
         } else if (arg == "--no-vsync") {
             out.app.vsync = false;
         } else if (arg == "--validation") {
@@ -173,7 +187,26 @@ int main(int argc, char** argv) {
     if (!parseArgs(argc, argv, options)) {
         return 2;
     }
+    const std::filesystem::path samples = AE_SAMPLES_DIR;
     ae::Application app(options.app);
-    app.pushLayer(std::make_unique<GameLayer>(options));
+    if (options.game == "demo3d") {
+        if (options.projectDir.empty()) {
+            options.projectDir = samples / "Sandbox";
+        }
+        app.pushLayer(std::make_unique<GameLayer>(options));
+    } else if (options.game == "gem-arena") {
+        app.pushLayer(std::make_unique<gem_arena::GemArenaLayer>(gem_arena::GemArenaLayer::Options{
+            .projectDir = options.projectDir.empty() ? samples / "GemArena" : options.projectDir,
+            .maxFrames = options.maxFrames,
+            .screenshotPath = options.screenshotPath,
+        }));
+    } else if (options.game == "sprite-stress") {
+        app.pushLayer(std::make_unique<SpriteStressLayer>(
+            options.projectDir.empty() ? samples / "GemArena" : options.projectDir, options.sprites,
+            options.maxFrames, options.screenshotPath));
+    } else {
+        ae::log::error("Unknown game '{}' (try demo3d, gem-arena or sprite-stress)", options.game);
+        return 2;
+    }
     return app.run();
 }

@@ -77,6 +77,12 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | `core/Layer` | `Layer` base class and the `LayerStack` (order, event propagation) |
 | `core/Input` | Keyboard, mouse and gamepad state per frame |
 | `core/FixedTimestep` | Accumulator that turns frame time into fixed gameplay steps |
+| `render/SpriteBatch` | Instanced sprite drawing; `SpriteList` groups and sorts on the CPU |
+| `render/Renderer2D` | Bindless array, samplers and sprite batch for a 2D layer |
+| `render/TextureAtlas` | `.atlas` parsing and named UV rectangles |
+| `render/Font` | MSDF font parsing, text measuring and layout, drawing through `SpriteBatch` |
+| `scene/Camera2D` | Orthographic 2D camera, y down |
+| `scene/Tilemap` | Character tile grids, collision, visible-tile iteration |
 | `core/Profile` | `AE_PROFILE_*` macros for Tracy; empty unless built with `AE_PROFILING` |
 | `core/Log` | Thread-safe log, plus a ring buffer the editor Console reads |
 | `core/Paths` | Locates the executable and its compiled `shaders/` |
@@ -135,12 +141,30 @@ See [ROADMAP.md](ROADMAP.md). The big upcoming structural pieces:
 - **Asset database:** every asset gets a UUID and a `.meta` sidecar, imports convert to engine formats, and a file watcher triggers hot-reload.
 - **Scripting:** Lua (sol2) first, sandboxed so a broken script can't crash the editor.
 
+## 2D rendering
+
+2D lives next to the 3D path and shares the frame, the bindless texture array design and the offscreen target. A 2D layer owns an `ae::Renderer2D`: its own `BindlessTextures`, a nearest sampler (pixel art), a linear one (text), and a `SpriteBatch`.
+
+**SpriteBatch.** Each `Sprite` (position, size, rotation, UV rectangle, color, bindless texture index, draw order) becomes one 64-byte instance. There is no vertex buffer: the vertex shader builds the quad's 6 corners from `gl_VertexIndex` and reads the sprite from a per-instance vertex binding, and the fragment shader picks its texture with `nonuniformEXT(index)`. Sprites are grouped by `begin(viewProjection)`, usually one group for the world camera and one for the HUD, and each group is **one draw call** whatever its size or textures. Within a group, sprites are stable-sorted by `order`, so a game can sort characters by their feet's y without worrying about the order it drew them in. The CPU half (`SpriteList`) has no Vulkan in it and is unit-tested.
+
+**Color.** 2D art is loaded as UNORM, not sRGB, and written to the UNORM target unchanged, so on-screen pixels are exactly the image's pixels. The 3D path lights in linear space and encodes to sRGB itself.
+
+**Camera2D.** Orthographic, x right, **y down**: like screen pixels and tilemap rows, and like Vulkan's clip space, so no flip is needed. `zoom` is screen pixels per world unit; games keep it a whole number for crisp pixel art. `Camera2D::screen(size)` gives a pixel camera for UI.
+
+**Atlases.** A `.atlas` text file names rectangles in one image. Sprites are padded with a copy of their own edge pixels, so sampling at a sprite's edge never picks up its neighbour.
+
+**Tilemaps.** One character per tile, from a text file. `move()` slides a box through the map one axis at a time, stopping flush at solid tiles; `forEachTileIn()` visits only the tiles the camera can see.
+
+**Text (MSDF).** `tools/bake_font.py` bakes a font into a multi-channel signed distance field atlas: each texel stores distances to glyph edges in R, G and B. The fragment shader takes the median as the distance to the outline and turns it into about one pixel of anti-aliased edge, using `fwidth` to know how big the glyph is on screen. Text stays sharp from tiny to huge with one 356×356 texture. Glyphs are ordinary sprites with `msdfRange` set, so text shares the batch and its draw calls. `FontData` (parsing, measuring, layout with alignment and line breaks) is CPU-only and unit-tested.
+
+**Gem Arena** ([samples/GemArena/src](../samples/GemArena/src)) is the sample 2D game: a `Layer` with its logic in `onFixedUpdate` and a seeded random generator, so a headless run is identical every time. That's what the `gem_arena` golden image relies on. Its title screen runs an attract mode, in which the player is steered by a breadth-first search over the tile grid to the nearest gem.
+
 ## Testing
 
 `tests/` builds two programs, both run by `ctest`:
 
-- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights and the deletion queue. Each `TEST_CASE` is its own ctest entry (label `unit`).
-- **`render.golden_scene`** (label `gpu`): renders the demo scene headless for 30 frames and compares it with [`tests/golden/scene.png`](../tests/golden/scene.png) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so it allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
+- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights, light outlines, the deletion queue, and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
+- **`render.golden_scene`** and **`render.golden_gem_arena`** (label `gpu`): render the 3D demo (30 frames) and Gem Arena (240 frames) headless and compare them with [`tests/golden/`](../tests/golden/) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so each allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
 
 CI runs everything on Linux, with lavapipe as the GPU, and the unit tests on Windows.
 

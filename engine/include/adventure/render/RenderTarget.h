@@ -31,6 +31,9 @@ public:
     void transition(VkCommandBuffer cmd, VkImageLayout newLayout);
     // Prepares the depth image to be rendered into (its contents are discarded).
     void prepareDepth(VkCommandBuffer cmd);
+    // Copies (and scales) this image onto a swapchain image that arrived in
+    // UNDEFINED layout, leaving it in PRESENT_SRC_KHR, ready to present.
+    void presentTo(VkCommandBuffer cmd, VkImage swapchainImage, VkExtent2D swapchainExtent);
 
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;

@@ -221,7 +221,7 @@ bool Texture::createFromKtx2(VulkanContext& ctx, const ktx2::Image& ktx) {
     return true;
 }
 
-bool Texture::loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb) {
+bool Texture::loadFromFile(VulkanContext& ctx, const std::filesystem::path& path, bool srgb, bool mipmaps) {
     AE_PROFILE_FUNCTION();
     if (path.extension() == ".ktx2") {
         ktx2::Image ktx;
@@ -246,7 +246,7 @@ bool Texture::loadFromFile(VulkanContext& ctx, const std::filesystem::path& path
         log::error("Could not load texture '{}': {}", path.string(), stbi_failure_reason());
         return false;
     }
-    const bool ok = createFromPixels(ctx, pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), srgb);
+    const bool ok = createFromPixels(ctx, pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), srgb, mipmaps);
     stbi_image_free(pixels);
     if (ok) {
         log::info("Loaded texture {} ({}x{}, {} mips)", path.filename().string(), w, h, mipLevels);

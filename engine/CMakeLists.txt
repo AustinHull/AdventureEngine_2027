@@ -19,9 +19,15 @@ add_library(AdventureEngine STATIC
     src/render/PipelineBuilder.cpp
     src/render/Light.cpp
     src/render/MeshPass.cpp
+    src/render/SpriteBatch.cpp
+    src/render/TextureAtlas.cpp
+    src/render/Font.cpp
+    src/render/Renderer2D.cpp
     src/render/BindlessTextures.cpp
     src/scene/FlyCamera.cpp
     src/scene/DemoScene.cpp
+    src/scene/Camera2D.cpp
+    src/scene/Tilemap.cpp
     src/render/Screenshot.cpp
     src/render/ThirdPartyImpl.cpp)
 add_library(Adventure::Engine ALIAS AdventureEngine)

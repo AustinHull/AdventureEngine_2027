@@ -81,13 +81,35 @@ ctest --test-dir build/debug -R Input                     # only tests whose nam
 
 `ae_tests` can also run directly (`build/debug/bin/ae_tests`), which takes doctest's options such as `--test-case="*KTX2*"`.
 
-The golden-image test renders the demo scene and compares it with `tests/golden/scene.png`. If you change how the scene looks on purpose, render a new golden image with lavapipe (what CI uses) and check it before committing:
+The golden-image tests render a sample and compare it with an image in `tests/golden/`. If you change how one looks on purpose, render a new golden image with lavapipe (what CI uses) and check it before committing:
 
 ```bash
 VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --frames 30 --screenshot tests/golden/scene.png
+VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --game gem-arena --frames 240 --screenshot tests/golden/gem_arena.png
 ```
 
 Tests are built by default. Turn them off with `-DAE_BUILD_TESTS=OFF`.
+
+## 2D assets: fonts and Gem Arena's art
+
+Both are generated and committed, so a normal build needs neither tool. Rerun them after changing a font or the art.
+
+**Fonts** become an MSDF atlas plus a `.font` metrics file:
+
+```bash
+pip install pillow
+python3 tools/bake_font.py samples/GemArena/assets/fonts/NotoSans-Bold.ttf samples/GemArena/assets/fonts/NotoSans-Bold
+```
+
+The first run builds msdf-atlas-gen from `tools/font-baker/` into `build/font-baker/` (CMake fetches FreeType 2.15.0 and msdf-atlas-gen v1.4). It writes ASCII 32–126; kerning comes through only from fonts with a classic `kern` table (Noto Sans has GPOS kerning, which msdf-atlas-gen doesn't read). Use fonts whose license allows redistribution, and keep the license next to the font.
+
+**Gem Arena's sprites** are drawn in code:
+
+```bash
+python3 tools/make_gem_arena_art.py
+```
+
+It writes `samples/GemArena/assets/textures/gem_arena.png` and `gem_arena.atlas`. If the picture changes, update the `gem_arena` golden image too.
 
 ## Profiling with Tracy
 

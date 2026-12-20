@@ -9,7 +9,7 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–3 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+> **Status: milestones 1–4 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 
 ![AdventureEditor: a spot light selected in the Viewport, with the Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
 
@@ -28,13 +28,19 @@ It ships as two programs on one engine:
 - Content Browser with drag-and-drop import (double-click an image to apply it to the selected object), plus a Console and Stats
 - Play / Pause / Stop: Stop restores the scene as it was before Play
 
+**2D**
+- A sprite batcher: tens of thousands of sprites in one draw call, sorted by draw order, any mix of textures (20,000 sprites take 1.4 ms a frame in a release build on a GTX 1650)
+- Texture atlases, an orthographic 2D camera, and tilemaps with wall collision
+- Crisp text at any size from MSDF fonts, baked with msdf-atlas-gen
+- **Gem Arena**, a small game: collect gems, dodge slimes ([screenshot](docs/images/gem_arena.png))
+
 **Runtime**
-- Plays the same scene in its own window, or headless for CI, with screenshots for automated checks
+- Plays the 3D demo, Gem Arena or a sprite stress test (`--game demo3d | gem-arena | sprite-stress`), in a window or headless for CI, with screenshots for automated checks
 
 **Engine structure**
 - Programs are built from layers pushed onto one `Application`; gameplay runs on a fixed 60 Hz timestep
 - Keyboard, mouse and gamepad input with held / pressed / released queries
-- Unit tests and a golden-image render test, run by `ctest` and in CI on Linux and Windows
+- Unit tests and golden-image render tests (the 3D scene and Gem Arena), run by `ctest` and in CI on Linux and Windows
 - Optional Tracy profiling (`-DAE_PROFILING=ON`)
 
 ## Controls
@@ -47,6 +53,8 @@ It ships as two programs on one engine:
 | Editor Viewport | Click a light's icon | Select that light |
 | Editor Hierarchy | Add Light | Add a directional, point or spot light in front of the camera |
 | Runtime | F12 / Esc | Save `screenshot.png` / quit |
+| Gem Arena | W A S D, arrow keys, left stick or D-pad | Move |
+| Gem Arena | Enter, Space, (A) or Start | Start / play again |
 
 ## Quick start
 
@@ -72,6 +80,13 @@ Run the tests (unit tests plus a rendered golden-image comparison):
 ctest --test-dir build/debug --output-on-failure
 ```
 
+Play Gem Arena, or run the sprite stress test:
+
+```bash
+./build/debug/bin/AdventureRuntime --game gem-arena
+./build/release/bin/AdventureRuntime --game sprite-stress --sprites 50000 --no-vsync
+```
+
 Headless smoke test (no window needed):
 
 ```bash
@@ -84,15 +99,16 @@ Headless smoke test (no window needed):
 engine/      Engine core library (Adventure::Engine)
   include/adventure/core       Application, layers, input, fixed timestep, logging, profiling
   include/adventure/platform   Window (SDL3)
-  include/adventure/render     Vulkan context, swapchain, frames, textures, lights, passes
-  include/adventure/scene      Fly camera and the demo scene
+  include/adventure/render     Vulkan context, swapchain, textures, lights, 3D and sprite passes, atlases, fonts
+  include/adventure/scene      Fly and 2D cameras, tilemaps, the 3D demo scene
 editor/      AdventureEditor: the developer kit (Dear ImGui)
 runtime/     AdventureRuntime: the game player
 shaders/     GLSL sources, compiled to SPIR-V at build time
-samples/     Sample projects opened by the editor
+samples/     Sample projects: Sandbox (3D demo) and GemArena (2D game, its source and assets)
 cmake/       Build helpers (dependencies, shaders, warnings)
 tests/       Unit tests (doctest), image diff tool, golden images
-tools/       Asset tools (png_to_ktx2.py: PNG to KTX2 with mips, optional BC1)
+tools/       Asset tools: png_to_ktx2.py (PNG to KTX2), bake_font.py (MSDF fonts),
+             make_gem_arena_art.py (Gem Arena's sprites), font-baker/ (builds msdf-atlas-gen)
 docs/        Architecture, roadmap, build guide, Vulkan notes
 ```
 
@@ -116,7 +132,10 @@ docs/        Architecture, roadmap, build guide, Vulkan notes
 [stb](https://github.com/nothings/stb) ·
 [glslang](https://github.com/KhronosGroup/glslang) ·
 [doctest](https://github.com/doctest/doctest) ·
-[Tracy](https://github.com/wolfpld/tracy)
+[Tracy](https://github.com/wolfpld/tracy) ·
+[msdf-atlas-gen](https://github.com/Chlumsky/msdf-atlas-gen) and [FreeType](https://freetype.org) (font baking only)
+
+Gem Arena's text uses [Noto Sans](https://notofonts.github.io) Bold, under the [SIL Open Font License](samples/GemArena/assets/fonts/OFL.txt). All of its art is drawn by `tools/make_gem_arena_art.py`.
 
 ## License
 
