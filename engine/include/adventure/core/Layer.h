@@ -18,7 +18,8 @@ struct FrameContext;
 //
 //   1. onEvent         for each SDL event, top layer first; return true to
 //                      stop lower layers from seeing it (e.g. a UI overlay
-//                      eating clicks meant for its buttons)
+//                      eating clicks meant for its buttons). Handling a quit
+//                      or window-close event keeps the program open.
 //   2. onFixedUpdate   0..N times, bottom layer first, with a fixed dt
 //                      (gameplay, physics: anything that must not depend on FPS)
 //   3. onUpdate        once, bottom first (camera, UI, per-frame work)

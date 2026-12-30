@@ -53,6 +53,6 @@ Most Vulkan code is filling in structs. Learn to scan for the few fields that ma
 1. With the editor running, edit `shaders/mesh.frag` (try `outColor = vec4(N * 0.5 + 0.5, 1.0);` to see normals) and save. It recompiles and reloads in about a second; GLSL errors show in the Console.
 2. Run `AdventureRuntime` under RenderDoc and find the blit from the scene target to the swapchain.
 3. Remove the `transitionImage` call before the blit in `runtime/src/main.cpp` and read what the validation layers say.
-4. Add a `makeSphere()` generator to `render/Mesh.cpp` and put a sphere in `DemoScene`.
+4. Add a `makeSphere()` generator to `render/Mesh.cpp` and a `Sphere` to `MeshShape`, then add one to a scene in the editor.
 5. Switch `cullBackFaces()` to `VK_FRONT_FACE_CLOCKWISE` in `MeshPass` and work out why the crates turn inside out.
 6. Convert `grid.png` with `tools/png_to_ktx2.py --format bc1`, apply it to the ground in the editor, and compare the Stats panel and the look up close.

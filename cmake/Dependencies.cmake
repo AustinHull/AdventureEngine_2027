@@ -69,7 +69,22 @@ FetchContent_Declare(stb
     GIT_TAG        21866938dc8288aec83f31bb02e655a0d3847cd7
     SYSTEM)
 
-FetchContent_MakeAvailable(VulkanHeaders volk vk_bootstrap VulkanMemoryAllocator SDL3 glm stb)
+# --- EnTT: entity-component-system ------------------------------------------
+FetchContent_Declare(EnTT
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG        v3.16.0
+    GIT_SHALLOW    TRUE
+    SYSTEM)
+
+# --- nlohmann/json: scene files ---------------------------------------------
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG        v3.12.0
+    GIT_SHALLOW    TRUE
+    SYSTEM)
+
+FetchContent_MakeAvailable(VulkanHeaders volk vk_bootstrap VulkanMemoryAllocator SDL3 glm stb EnTT nlohmann_json)
 
 # volk's static library needs the Vulkan headers we fetched above.
 target_link_libraries(volk PUBLIC Vulkan::Headers)

@@ -2,7 +2,7 @@
 #include <adventure/core/IniFile.h>
 #include <adventure/core/Project.h>
 #include <adventure/core/UndoStack.h>
-#include <adventure/scene/DemoScene.h>
+#include <adventure/scene/Components.h>
 #include <adventure/scene/FlyCamera.h>
 
 #include <doctest/doctest.h>
@@ -63,7 +63,8 @@ TEST_CASE("The sample projects' settings load") {
     std::string error;
     REQUIRE(sandbox.load(std::string(AE_SAMPLES_DIR) + "/Sandbox", error));
     REQUIRE(arena.load(std::string(AE_SAMPLES_DIR) + "/GemArena", error));
-    CHECK(sandbox.game == "demo3d");
+    CHECK(sandbox.game == "scene");
+    CHECK(sandbox.scene == "scenes/main.scene.json");
     CHECK(arena.game == "gem-arena");
     CHECK(arena.name == "Gem Arena");
     CHECK(arena.fixedTimestep() == doctest::Approx(1.0 / 60.0));
@@ -233,17 +234,17 @@ TEST_CASE("FlyCamera::frame fits a sphere in the vertical field of view") {
 
 // --- Gizmo rotation maths -----------------------------------------------------
 
-TEST_CASE("eulerFromRotation inverts SceneObject's rotation order") {
+TEST_CASE("eulerFromRotation inverts the transform's rotation order") {
     for (const glm::vec3 angles : {glm::vec3(0.0f), glm::vec3(30.0f, 45.0f, 60.0f), glm::vec3(-70.0f, 170.0f, -20.0f),
                                    glm::vec3(10.0f, -120.0f, 135.0f), glm::vec3(85.0f, 5.0f, -90.0f)}) {
-        SceneObject obj;
+        TransformComponent obj;
         obj.rotation = angles;
-        const glm::mat3 r(obj.transform());
-        const glm::vec3 back = SceneObject::eulerFromRotation(r);
+        const glm::mat3 r(obj.matrix());
+        const glm::vec3 back = TransformComponent::eulerFromRotation(r);
         // Different angles can give the same rotation, so compare rotations.
-        SceneObject again;
+        TransformComponent again;
         again.rotation = back;
-        const glm::mat3 r2(again.transform());
+        const glm::mat3 r2(again.matrix());
         for (int c = 0; c < 3; ++c) {
             for (int row = 0; row < 3; ++row) {
                 CHECK(r2[c][row] == doctest::Approx(r[c][row]).epsilon(1e-4));
@@ -258,12 +259,12 @@ TEST_CASE("eulerFromRotation inverts SceneObject's rotation order") {
 }
 
 TEST_CASE("eulerFromRotation handles gimbal lock (x = 90 degrees)") {
-    SceneObject obj;
+    TransformComponent obj;
     obj.rotation = {90.0f, 30.0f, 20.0f};
-    const glm::mat3 r(obj.transform());
-    SceneObject again;
-    again.rotation = SceneObject::eulerFromRotation(r);
-    const glm::mat3 r2(again.transform());
+    const glm::mat3 r(obj.matrix());
+    TransformComponent again;
+    again.rotation = TransformComponent::eulerFromRotation(r);
+    const glm::mat3 r2(again.matrix());
     for (int c = 0; c < 3; ++c) {
         for (int row = 0; row < 3; ++row) {
             CHECK(r2[c][row] == doctest::Approx(r[c][row]).epsilon(1e-3));
@@ -271,11 +272,37 @@ TEST_CASE("eulerFromRotation handles gimbal lock (x = 90 degrees)") {
     }
 }
 
-TEST_CASE("SceneObject compares by value (so unchanged edits aren't recorded)") {
-    SceneObject a;
-    a.name = "Crate";
-    SceneObject b = a;
-    CHECK(a == b);
-    b.position.x = 1.0f;
-    CHECK_FALSE(a == b);
+TEST_CASE("Unsaved changes: undoing back to the saved point counts as saved") {
+    Counter c;
+    CHECK_FALSE(c.stack.isModified());
+    c.set(1);
+    CHECK(c.stack.isModified());
+    c.stack.markSaved();
+    CHECK_FALSE(c.stack.isModified());
+    c.set(2);
+    CHECK(c.stack.isModified());
+    c.stack.undo();
+    CHECK_FALSE(c.stack.isModified());
+    c.stack.undo();  // now before the save
+    CHECK(c.stack.isModified());
+    c.set(9);  // the saved state can't be reached any more
+    CHECK(c.stack.isModified());
+    c.stack.undo();
+    CHECK(c.stack.isModified());
+}
+
+TEST_CASE("Unsaved changes survive the undo limit") {
+    Counter c;
+    c.stack.setLimit(3);
+    c.set(1);
+    c.stack.markSaved();
+    c.set(2);
+    c.set(3);
+    c.set(4);  // forgets step 1; the saved state is now the oldest one
+    c.stack.jumpTo(0);
+    CHECK_FALSE(c.stack.isModified());
+    c.stack.jumpTo(3);
+    c.set(5);  // now the saved state itself is out of reach
+    c.stack.jumpTo(0);
+    CHECK(c.stack.isModified());
 }

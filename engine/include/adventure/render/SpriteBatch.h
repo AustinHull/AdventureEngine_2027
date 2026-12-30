@@ -6,6 +6,7 @@
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <array>
@@ -33,19 +34,31 @@ struct Sprite {
     float msdfRange = 0.0f;
 };
 
+// A textured quad anywhere in 3D: `right` and `down` are its full width and
+// height as vectors, so any rotation, scale or skew works.
+struct WorldSprite {
+    glm::vec3 center{0.0f};
+    glm::vec3 right{1.0f, 0.0f, 0.0f};
+    glm::vec3 down{0.0f, -1.0f, 0.0f};
+    glm::vec4 uv{0.0f, 0.0f, 1.0f, 1.0f};
+    glm::vec4 color{1.0f};
+    uint32_t texture = 0;
+    float order = 0.0f;
+};
+
 // The GPU's copy of one sprite: what the vertex shader reads per instance.
 // Must match the inputs of shaders/sprite.vert.
 struct SpriteInstance {
-    glm::vec2 position;
-    glm::vec2 size;
+    glm::vec3 center;
+    float msdfRange;
+    glm::vec3 right;
+    uint32_t texture;
+    glm::vec3 down;
+    uint32_t pad;
     glm::vec4 uv;
     glm::vec4 color;
-    float rotation;
-    float msdfRange;
-    uint32_t texture;
-    uint32_t pad;
 };
-static_assert(sizeof(SpriteInstance) == 64);
+static_assert(sizeof(SpriteInstance) == 80);
 
 // The CPU half of the batcher: collects sprites into groups, each drawn with
 // its own camera, and sorts each group by `order`. No Vulkan here, so it can
@@ -62,6 +75,7 @@ public:
     // A typical frame has two: the world camera, then a screen camera for UI.
     void begin(const glm::mat4& viewProjection);
     void draw(const Sprite& sprite);
+    void draw(const WorldSprite& sprite);
     // Sorts each group by order (stable, so equal orders keep draw order) and
     // returns the instances ready to upload.
     void finish();
@@ -105,11 +119,15 @@ public:
 
     void begin(const glm::mat4& viewProjection) { m_list.begin(viewProjection); }
     void draw(const Sprite& sprite) { m_list.draw(sprite); }
+    void draw(const WorldSprite& sprite) { m_list.draw(sprite); }
 
     // Uploads and draws everything since the last record() into `target`,
     // then empties the batch. Clears the target first if `clearColor` is set,
     // otherwise draws over what's there. Leaves it in COLOR_ATTACHMENT_OPTIMAL.
-    void record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const glm::vec4* clearColor);
+    // With `depthTest`, sprites are hidden behind what a MeshPass has already
+    // drawn into the target this frame.
+    void record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const glm::vec4* clearColor,
+                bool depthTest = false);
 
     // Rebuilds the pipeline if sprite.vert/.frag changed on disk.
     void reloadShadersIfChanged(DeletionQueue& deletions);
@@ -119,12 +137,13 @@ public:
     uint32_t lastDrawCalls() const { return m_lastDraws; }
 
 private:
-    VkPipeline buildPipeline();
+    VkPipeline buildPipeline(bool depthTest);
 
     VulkanContext* m_ctx = nullptr;
     BindlessTextures* m_textures = nullptr;
     VkPipelineLayout m_layout = VK_NULL_HANDLE;
     VkPipeline m_pipeline = VK_NULL_HANDLE;
+    VkPipeline m_depthPipeline = VK_NULL_HANDLE;  // the same, testing against the target's depth
     std::array<GpuBuffer, kFramesInFlight> m_instanceBuffers;
     SpriteList m_list;
     FileWatcher m_shaderWatcher;

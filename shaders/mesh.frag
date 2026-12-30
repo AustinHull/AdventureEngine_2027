@@ -33,6 +33,7 @@ layout(push_constant) uniform Push {
     mat4 model;
     vec4 tint;
     uint textureIndex;  // slot in the bindless texture array
+    vec2 tiling;
 } pc;
 
 layout(location = 0) in vec3 vWorldPos;

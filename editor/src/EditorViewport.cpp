@@ -1,8 +1,8 @@
-// The Viewport panel: camera controls, gizmos, click-to-select, light icons.
+// The Viewport panel: camera controls, gizmos, click-to-select, icons.
 
 #include "EditorLayer.h"
 
-#include <adventure/core/Log.h>
+#include <adventure/scene/SceneSerializer.h>
 
 #include <SDL3/SDL.h>
 #include <glm/common.hpp>
@@ -52,20 +52,6 @@ struct Projector {
 
 Projector makeProjector(const FlyCamera& camera, const ImVec2& min, const ImVec2& size) {
     return Projector{camera.projection(size.x / size.y) * camera.view(), camera.nearPlane, min, size};
-}
-
-// A rotation that turns "straight down" (a light's default direction) into
-// `dir`, so a gizmo can show and rotate a light's direction.
-glm::mat4 rotationFromDown(const glm::vec3& dir) {
-    const glm::vec3 down(0.0f, -1.0f, 0.0f);
-    const float c = glm::dot(down, dir);
-    if (c > 0.9999f) {
-        return glm::mat4(1.0f);
-    }
-    if (c < -0.9999f) {
-        return glm::rotate(glm::mat4(1.0f), glm::pi<float>(), glm::vec3(1, 0, 0));
-    }
-    return glm::rotate(glm::mat4(1.0f), std::acos(c), glm::normalize(glm::cross(down, dir)));
 }
 
 const char* operationName(ImGuizmo::OPERATION op) {
@@ -122,7 +108,7 @@ void EditorLayer::updateCamera(float dt) {
         input.lookDelta.y = -input.lookDelta.y;
         input.lookRate.y = -input.lookRate.y;
     }
-    m_scene.camera.update(dt, input);
+    m_camera.update(dt, input);
     m_speedMessageTimer = std::max(0.0f, m_speedMessageTimer - dt);
 }
 
@@ -132,43 +118,41 @@ void EditorLayer::updateCamera(float dt) {
 
 // What orbiting circles around: the selection, or a point ahead of the camera.
 glm::vec3 EditorLayer::orbitPivot() const {
-    if (m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size())) {
-        return m_scene.objects[static_cast<size_t>(m_selected)].position;
-    }
-    if (m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size())) {
-        return m_scene.lights[static_cast<size_t>(m_selectedLight)].position;
-    }
-    return m_scene.camera.position + m_scene.camera.forward() * 8.0f;
+    const Entity entity = selected();
+    return entity != kNoEntity ? glm::vec3(m_scene.worldMatrix(entity)[3])
+                               : m_camera.position + m_camera.forward() * 8.0f;
 }
 
 void EditorLayer::focusSelection() {
-    glm::vec3 center;
-    float radius = 1.0f;
-    if (m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size())) {
-        const SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
-        center = obj.position;
-        // The sphere around the object's box: half its diagonal.
-        radius = std::max(0.25f, glm::length(obj.localHalfExtents() * obj.scale));
-    } else if (m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size())) {
-        center = m_scene.lights[static_cast<size_t>(m_selectedLight)].position;
-        radius = 1.5f;
-    } else {
+    const Entity entity = selected();
+    if (entity == kNoEntity) {
         return;
     }
-    m_scene.camera.lookAt(center);
-    m_scene.camera.frame(center, radius * 1.2f);
+    const glm::mat4 world = m_scene.worldMatrix(entity);
+    const glm::vec3 center(world[3]);
+    const glm::vec3 half = SceneRenderer::localHalfExtents(m_scene, entity);
+    // The sphere around its box: half the diagonal. Lights, cameras and empty
+    // entities have no size, so give them some.
+    float radius = 1.5f;
+    if (half != glm::vec3(0.0f)) {
+        radius = std::max(0.25f, glm::length(glm::vec3(glm::length(glm::vec3(world[0])) * half.x,
+                                                       glm::length(glm::vec3(world[1])) * half.y,
+                                                       glm::length(glm::vec3(world[2])) * half.z)));
+    }
+    m_camera.lookAt(center);
+    m_camera.frame(center, radius * 1.2f);
 }
 
 void EditorLayer::handleViewportMouse(const ImVec2& imageMin, const ImVec2& imageSize) {
     ImGuiIO& io = ImGui::GetIO();
-    FlyCamera& camera = m_scene.camera;
+    FlyCamera& camera = m_camera;
     const bool overGizmo = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
 
     if (m_viewportHovered && !m_cameraLooking) {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (io.KeyAlt) {
                 m_orbiting = true;
-            } else if (!overGizmo && !m_lightIconHovered) {
+            } else if (!overGizmo && !m_iconHovered) {
                 // Ask the picking pass what's under the mouse. Image pixels
                 // map to render-target pixels (they're the same size, but
                 // don't rely on it).
@@ -249,9 +233,9 @@ void EditorLayer::drawViewport() {
             const ImVec2 imageSize = ImGui::GetItemRectSize();
 
             drawSelectionBox(imageMin, imageSize);
-            m_lightIconHovered = false;
+            m_iconHovered = false;
             if (m_prefs.showLightIcons) {
-                drawLightIcons(imageMin, imageSize);
+                drawIcons(imageMin, imageSize);
             }
             drawGizmo(imageMin, imageSize);
             handleViewportMouse(imageMin, imageSize);
@@ -317,21 +301,22 @@ void EditorLayer::drawViewportToolbar(const ImVec2& origin) {
     }
     if (m_speedMessageTimer > 0.0f) {
         ImGui::SetCursorPos(ImVec2(origin.x + 8, origin.y + 32));
-        ImGui::Text("Fly speed %.1f", m_scene.camera.moveSpeed);
+        ImGui::Text("Fly speed %.1f", m_camera.moveSpeed);
     }
 }
 
-// The selected object's box, so you can see what's selected (and where the
-// ground plane ends).
+// The selected entity's box, so you can see what's selected.
 void EditorLayer::drawSelectionBox(const ImVec2& imageMin, const ImVec2& imageSize) {
-    if (m_selected < 0 || m_selected >= static_cast<int>(m_scene.objects.size()) ||
-        m_scene.objects[static_cast<size_t>(m_selected)].isStatic) {
+    const Entity entity = selected();
+    if (entity == kNoEntity) {
         return;
     }
-    const SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
-    const Projector proj = makeProjector(m_scene.camera, imageMin, imageSize);
-    const glm::mat4 model = obj.transform();
-    const glm::vec3 h = obj.localHalfExtents();
+    const glm::vec3 h = SceneRenderer::localHalfExtents(m_scene, entity);
+    if (h == glm::vec3(0.0f)) {
+        return;  // draws nothing itself; its icon or gizmo marks it
+    }
+    const Projector proj = makeProjector(m_camera, imageMin, imageSize);
+    const glm::mat4 model = m_scene.worldMatrix(entity);
     std::array<glm::vec3, 8> c;
     for (int i = 0; i < 8; ++i) {
         const glm::vec3 local((i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z);
@@ -355,19 +340,16 @@ void EditorLayer::drawSelectionBox(const ImVec2& imageMin, const ImVec2& imageSi
 // Gizmos
 // ---------------------------------------------------------------------------
 
-// ImGuizmo draws handles for the selection and turns drags into a new
-// transform matrix. We turn the matrix back into position / rotation / scale
-// (only the part the current mode changes, so moving never adds rounding
-// noise to the rotation) and record one undo step per drag.
+// ImGuizmo draws handles for the selection and turns drags into a new world
+// matrix. We turn that back into the entity's local position, rotation or
+// scale (only the part the current mode changes, so moving never adds
+// rounding noise to the rotation) and record one undo step per drag.
 void EditorLayer::drawGizmo(const ImVec2& imageMin, const ImVec2& imageSize) {
-    const bool objectSelected = m_selected >= 0 && m_selected < static_cast<int>(m_scene.objects.size()) &&
-                                !m_scene.objects[static_cast<size_t>(m_selected)].isStatic;
-    const bool lightSelected = m_selectedLight >= 0 && m_selectedLight < static_cast<int>(m_scene.lights.size());
-    if ((!objectSelected && !lightSelected) || m_playState == PlayState::Playing) {
+    const Entity entity = selected();
+    if (entity == kNoEntity || m_playState == PlayState::Playing) {
         m_gizmoWasUsing = false;
         return;
     }
-    const FlyCamera& camera = m_scene.camera;
     ImGuizmo::SetOrthographic(false);
     ImGuizmo::SetDrawlist();
     ImGuizmo::SetRect(imageMin.x, imageMin.y, imageSize.x, imageSize.y);
@@ -375,9 +357,9 @@ void EditorLayer::drawGizmo(const ImVec2& imageMin, const ImVec2& imageSize) {
 
     // ImGuizmo expects OpenGL's clip space (+Y up), so give it the projection
     // without the Vulkan Y flip that FlyCamera::projection() adds.
-    const glm::mat4 view = camera.view();
+    const glm::mat4 view = m_camera.view();
     const glm::mat4 projection =
-        glm::perspective(glm::radians(camera.fovY), imageSize.x / imageSize.y, camera.nearPlane, camera.farPlane);
+        glm::perspective(glm::radians(m_camera.fovY), imageSize.x / imageSize.y, m_camera.nearPlane, m_camera.farPlane);
 
     // Snapping is on when the preference says so, or flipped while Ctrl is held.
     const bool snapping = m_prefs.snap != ImGui::GetIO().KeyCtrl;
@@ -386,70 +368,40 @@ void EditorLayer::drawGizmo(const ImVec2& imageMin, const ImVec2& imageSize) {
                                                       : m_prefs.translateSnap;
     const float snap[3] = {step, step, step};
 
-    if (objectSelected) {
-        SceneObject& obj = m_scene.objects[static_cast<size_t>(m_selected)];
-        glm::mat4 matrix = obj.transform();
-        const SceneObject before = obj;
-        const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), m_gizmoOp,
-                                                  m_gizmoMode, glm::value_ptr(matrix), nullptr,
-                                                  snapping ? snap : nullptr);
-        const bool using_ = ImGuizmo::IsUsing();
-        if (using_ && !m_gizmoWasUsing) {
-            m_editBeforeObject = before;
-        }
-        if (changed) {
-            const glm::vec3 axisScale(glm::length(glm::vec3(matrix[0])), glm::length(glm::vec3(matrix[1])),
-                                      glm::length(glm::vec3(matrix[2])));
-            if (m_gizmoOp == ImGuizmo::TRANSLATE) {
-                obj.position = glm::vec3(matrix[3]);
-            } else if (m_gizmoOp == ImGuizmo::ROTATE) {
-                const glm::mat3 rotation{glm::vec3(matrix[0]) / axisScale.x, glm::vec3(matrix[1]) / axisScale.y,
-                                         glm::vec3(matrix[2]) / axisScale.z};
-                obj.rotation = SceneObject::eulerFromRotation(rotation);
-            } else {
-                // Objects have one uniform scale: follow the axis being dragged
-                // (the one that moved furthest from the current scale).
-                float best = obj.scale;
-                for (int i = 0; i < 3; ++i) {
-                    if (std::abs(axisScale[i] - obj.scale) > std::abs(best - obj.scale)) {
-                        best = axisScale[i];
-                    }
-                }
-                obj.scale = std::clamp(best, 0.01f, 100.0f);
-            }
-        }
-        if (!using_ && m_gizmoWasUsing) {
-            recordObjectEdit(m_selected, m_editBeforeObject, std::string(operationName(m_gizmoOp)) + " " + obj.name);
-        }
-        m_gizmoWasUsing = using_;
-        return;
-    }
-
-    // Lights: move them, and rotate the ones that point somewhere. (Scaling a
-    // light means nothing; use Range in the Inspector.)
-    Light& light = m_scene.lights[static_cast<size_t>(m_selectedLight)];
-    const bool canRotate = light.type != LightType::Point;
-    const ImGuizmo::OPERATION op =
-        (m_gizmoOp == ImGuizmo::ROTATE && canRotate) ? ImGuizmo::ROTATE : ImGuizmo::TRANSLATE;
-    glm::mat4 matrix = glm::translate(glm::mat4(1.0f), light.position) * rotationFromDown(light.unitDirection());
-    const Light before = light;
-    const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), op, m_gizmoMode,
-                                              glm::value_ptr(matrix), nullptr, snapping ? snap : nullptr);
-    const bool using_ = ImGuizmo::IsUsing();
-    if (using_ && !m_gizmoWasUsing) {
-        m_editBeforeLight = before;
+    TransformComponent& t = m_scene.transform(entity);
+    const glm::mat4 parent = m_scene.parentMatrix(entity);
+    const glm::mat4 world = parent * t.matrix();
+    glm::mat4 matrix = world;
+    const std::string before = m_gizmoWasUsing ? std::string() : entityToJson(m_scene, entity, false);
+    const bool changed =
+        ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), m_gizmoOp, m_gizmoMode,
+                             glm::value_ptr(matrix), nullptr, snapping ? snap : nullptr);
+    const bool dragging = ImGuizmo::IsUsing();
+    if (dragging && !m_gizmoWasUsing) {
+        m_gizmoBefore = before;
     }
     if (changed) {
-        if (op == ImGuizmo::TRANSLATE) {
-            light.position = glm::vec3(matrix[3]);
+        if (m_gizmoOp == ImGuizmo::TRANSLATE) {
+            t.position = glm::vec3(glm::inverse(parent) * matrix[3]);
+        } else if (m_gizmoOp == ImGuizmo::ROTATE) {
+            t.rotation = TransformComponent::fromMatrix(glm::inverse(parent) * matrix).rotation;
         } else {
-            light.direction = glm::normalize(glm::mat3(matrix) * glm::vec3(0.0f, -1.0f, 0.0f));
+            // How much each axis grew or shrank, applied to the local scale.
+            for (int i = 0; i < 3; ++i) {
+                const float was = glm::length(glm::vec3(world[i]));
+                const float now = glm::length(glm::vec3(matrix[i]));
+                if (was > 1e-6f) {
+                    const float scaled = t.scale[i] * now / was;
+                    t.scale[i] = std::copysign(std::clamp(std::abs(scaled), 0.001f, 100000.0f), t.scale[i]);
+                }
+            }
         }
     }
-    if (!using_ && m_gizmoWasUsing) {
-        recordLightEdit(m_selectedLight, m_editBeforeLight, std::string(operationName(op)) + " " + light.name);
+    if (!dragging && m_gizmoWasUsing) {
+        const EntityInfo& info = m_scene.info(entity);
+        recordEntityEdit(info.id, m_gizmoBefore, std::string(operationName(m_gizmoOp)) + " " + info.name);
     }
-    m_gizmoWasUsing = using_;
+    m_gizmoWasUsing = dragging;
 }
 
 // ---------------------------------------------------------------------------
@@ -464,29 +416,28 @@ void EditorLayer::processPickResult(const FrameContext& frame) {
         return;
     }
     m_pickWaiting = false;
-    const uint32_t id = m_picking.result(m_pickSlot);
-    if (id == 0) {
-        selectObject(-1);  // clicked empty space (or static scenery, which has no ID)
-    } else if (id <= m_scene.objects.size()) {
-        selectObject(static_cast<int>(id) - 1);
-    }
+    const Entity entity = SceneRenderer::entityFromPickId(m_picking.result(m_pickSlot));
+    // Empty space and static scenery select nothing. (The entity may also have
+    // been deleted in the two frames since the click.)
+    select(m_scene.valid(entity) ? entity : kNoEntity);
 }
 
 // ---------------------------------------------------------------------------
-// Light icons
+// Icons for lights and cameras
 // ---------------------------------------------------------------------------
 
 // Draws every light as an icon over the viewport image: a sun for directional
-// lights, a bulb for point lights and a bulb with a cone for spot lights. It's
+// lights, a bulb for point lights and a bulb with a cone for spot lights.
+// Cameras get a little film camera. It's
 // a 2D overlay: 3D points are projected to pixels with the same matrices the
 // scene was rendered with, so the icons stay put as the camera moves. Icons
 // are always drawn on top (not hidden behind objects), like editor icons in
 // most engines, so every light can be found from anywhere.
 //
-// The selected light also shows its reach in the world (lightReachOutline).
-void EditorLayer::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize) {
-    const FlyCamera& camera = m_scene.camera;
-    const Projector proj = makeProjector(camera, imageMin, imageSize);
+// The selected light also shows its reach in the world (lightReachOutline),
+// and the selected camera what it can see.
+void EditorLayer::drawIcons(const ImVec2& imageMin, const ImVec2& imageSize) {
+    const Projector proj = makeProjector(m_camera, imageMin, imageSize);
     ImDrawList* draw = ImGui::GetWindowDrawList();
 
     // A 2D arrow from `from` toward `to`, starting a little outside the icon.
@@ -509,28 +460,37 @@ void EditorLayer::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize
 
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const bool canPoint = m_viewportHovered && !m_cameraLooking && !ImGuizmo::IsUsing();
-    int hovered = -1;
+    Entity hovered = kNoEntity;
     float hoveredDist2 = 18.0f * 18.0f;
 
-    for (int i = 0; i < static_cast<int>(m_scene.lights.size()); ++i) {
-        const Light& light = m_scene.lights[static_cast<size_t>(i)];
+    const auto pointAt = [&](Entity entity, const ImVec2& center) {
+        const float mx = mouse.x - center.x;
+        const float my = mouse.y - center.y;
+        if (canPoint && !m_scene.info(entity).isStatic && mx * mx + my * my <= hoveredDist2) {
+            hovered = entity;
+            hoveredDist2 = mx * mx + my * my;
+        }
+    };
+
+    for (const auto [entity, component] : m_scene.registry().view<const LightComponent>().each()) {
+        const Light light = component.toLight(m_scene.worldMatrix(entity));
         ImVec2 center;
         if (!proj.toScreen(light.position, center)) {
             continue;
         }
-        const bool selected = i == m_selectedLight;
+        const bool isSelected = entity == selected();
         const glm::vec3 c = glm::clamp(light.color, 0.0f, 1.0f);
         const ImU32 fill = light.enabled ? ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, 1.0f))
                                          : IM_COL32(90, 90, 90, 255);
         const ImU32 ink = !light.enabled ? IM_COL32(150, 150, 150, 255)
-                          : selected     ? IM_COL32(255, 255, 255, 255)
+                          : isSelected   ? IM_COL32(255, 255, 255, 255)
                                          : IM_COL32(255, 200, 40, 255);
         const ImU32 shape = light.enabled ? IM_COL32(255, 200, 40, 170) : IM_COL32(150, 150, 150, 120);
         const glm::vec3 dir = light.unitDirection();
 
         // The selected light's reach: exactly where the shader's light falls to zero.
-        if (selected) {
-            for (const Polyline& line : lightReachOutline(light, camera.position)) {
+        if (isSelected) {
+            for (const Polyline& line : lightReachOutline(light, m_camera.position)) {
                 for (size_t p = 1; p < line.size(); ++p) {
                     proj.line(draw, line[p - 1], line[p], shape);
                 }
@@ -566,35 +526,77 @@ void EditorLayer::drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize
                                     ImVec2(center.x + 4.5f, center.y + 4.0f), ink);
         }
 
-        const float mx = mouse.x - center.x;
-        const float my = mouse.y - center.y;
-        if (canPoint && mx * mx + my * my <= hoveredDist2) {
-            hovered = i;
-            hoveredDist2 = mx * mx + my * my;
+        pointAt(entity, center);
+    }
+
+    for (const auto [entity, component] : m_scene.registry().view<const CameraComponent>().each()) {
+        const glm::mat4 world = m_scene.worldMatrix(entity);
+        const bool isSelected = entity == selected();
+        const ImU32 ink = isSelected ? IM_COL32(255, 255, 255, 255) : IM_COL32(120, 190, 255, 255);
+        if (isSelected) {
+            // Its view, up to 3 units out: a pyramid, or a box if orthographic.
+            const glm::vec3 eye(world[3]);
+            const glm::vec3 right = glm::normalize(glm::vec3(world[0]));
+            const glm::vec3 up = glm::normalize(glm::vec3(world[1]));
+            const glm::vec3 forward = -glm::normalize(glm::vec3(world[2]));
+            const float distance = std::min(3.0f, component.farPlane);
+            const bool ortho = component.projection == CameraProjection::Orthographic;
+            const float h = ortho ? component.orthoHeight * 0.5f
+                                  : distance * std::tan(glm::radians(std::clamp(component.fovY, 1.0f, 179.0f)) * 0.5f);
+            const float w = h * static_cast<float>(m_project.windowWidth) / static_cast<float>(m_project.windowHeight);
+            const std::array<glm::vec3, 4> corner{-right * w + up * h, right * w + up * h, right * w - up * h,
+                                                  -right * w - up * h};
+            for (size_t i = 0; i < 4; ++i) {
+                const glm::vec3 start = ortho ? eye + corner[i] : eye;
+                const glm::vec3 end = eye + forward * distance + corner[i];
+                proj.line(draw, start, end, IM_COL32(120, 190, 255, 200));
+                proj.line(draw, end, eye + forward * distance + corner[(i + 1) % 4], IM_COL32(120, 190, 255, 200));
+            }
         }
+        ImVec2 center;
+        if (!proj.toScreen(glm::vec3(world[3]), center)) {
+            continue;
+        }
+        // A body with a lens on the right.
+        const ImVec2 a(center.x - 9.0f, center.y - 6.0f);
+        const ImVec2 c(center.x + 4.0f, center.y + 6.0f);
+        draw->AddRectFilled(ImVec2(a.x - 2, a.y - 2), ImVec2(c.x + 2, c.y + 2), kShadow, 3.0f);
+        draw->AddRectFilled(a, c, ink, 2.0f);
+        draw->AddTriangleFilled(ImVec2(c.x + 1, center.y), ImVec2(c.x + 8, center.y - 5), ImVec2(c.x + 8, center.y + 5),
+                                ink);
+        pointAt(entity, center);
     }
     draw->PopClipRect();
 
-    if (hovered < 0) {
+    if (hovered == kNoEntity) {
         return;
     }
-    m_lightIconHovered = true;
-    // Click an icon to select that light; hover to see exactly where it is.
+    m_iconHovered = true;
+    // Click an icon to select it; hover to see exactly where it is.
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().KeyAlt) {
-        selectLight(hovered);
+        select(hovered);
     }
-    const Light& light = m_scene.lights[static_cast<size_t>(hovered)];
     ImGui::BeginTooltip();
-    ImGui::Text("%s  (%s light%s)", light.name.c_str(), lightTypeName(light.type), light.enabled ? "" : ", off");
-    ImGui::Text("%s %.2f, %.2f, %.2f", light.type == LightType::Directional ? "Icon at " : "Position", light.position.x,
-                light.position.y, light.position.z);
-    if (light.type != LightType::Point) {
-        ImGui::Text("Direction %.2f, %.2f, %.2f", light.direction.x, light.direction.y, light.direction.z);
-    }
-    if (light.type == LightType::Directional) {
-        ImGui::TextDisabled("Lights the whole scene from its direction;\nthe icon's position doesn't change the lighting.");
+    const glm::mat4 world = m_scene.worldMatrix(hovered);
+    const glm::vec3 position(world[3]);
+    const char* name = m_scene.info(hovered).name.c_str();
+    if (const auto* component = m_scene.registry().try_get<LightComponent>(hovered)) {
+        const Light light = component->toLight(world);
+        ImGui::Text("%s  (%s light%s)", name, lightTypeName(light.type), light.enabled ? "" : ", off");
+        ImGui::Text("%s %.2f, %.2f, %.2f", light.type == LightType::Directional ? "Icon at " : "Position", position.x,
+                    position.y, position.z);
+        if (light.type != LightType::Point) {
+            const glm::vec3 dir = light.unitDirection();
+            ImGui::Text("Direction %.2f, %.2f, %.2f", dir.x, dir.y, dir.z);
+        }
+        if (light.type == LightType::Directional) {
+            ImGui::TextDisabled("Lights the whole scene from its direction;\nthe icon's position doesn't change the lighting.");
+        } else {
+            ImGui::Text("Range     %.1f", light.range);
+        }
     } else {
-        ImGui::Text("Range     %.1f", light.range);
+        ImGui::Text("%s  (camera)", name);
+        ImGui::Text("Position %.2f, %.2f, %.2f", position.x, position.y, position.z);
     }
     ImGui::TextDisabled("Click to select");
     ImGui::EndTooltip();

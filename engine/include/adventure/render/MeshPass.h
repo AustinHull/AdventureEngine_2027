@@ -9,6 +9,7 @@
 #include "adventure/render/Light.h"
 
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
@@ -38,6 +39,7 @@ struct DrawItem {
     uint32_t texture = 0;  // bindless index from MeshPass::addTexture()
     glm::mat4 model{1.0f};
     glm::vec4 tint{1.0f};
+    glm::vec2 tiling{1.0f};  // texture repeats
     uint32_t id = 0;  // for picking (PickingPass): which object this is; 0 = none
 };
 
@@ -66,6 +68,8 @@ public:
     uint32_t addTexture(const Texture& texture);
     // Frees the slot. Only once no in-flight frame uses it (see DeletionQueue).
     void removeTexture(uint32_t index);
+    // The array itself, to share it with a SpriteBatch.
+    BindlessTextures& bindless() { return m_textures; }
 
     // Leaves `target` color in COLOR_ATTACHMENT_OPTIMAL.
     void record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const SceneView& view,

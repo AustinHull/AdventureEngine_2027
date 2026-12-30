@@ -1,0 +1,194 @@
+{
+  "format": "adventure-scene",
+  "version": 1,
+  "environment": {
+    "ambient": 0.18,
+    "clearColor": [0.08, 0.09, 0.12, 1.0]
+  },
+  "entities": [
+    {
+      "id": "000000005a0c0001",
+      "name": "Main Camera",
+      "components": {
+        "Transform": {
+          "position": [0.0, 3.0, 8.0],
+          "rotation": [-15.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "Camera": {
+          "projection": "Perspective",
+          "fovY": 60.0,
+          "orthoHeight": 10.0,
+          "near": 0.05,
+          "far": 200.0,
+          "primary": true
+        }
+      }
+    },
+    {
+      "id": "000000005a0c0002",
+      "name": "Ground",
+      "static": true,
+      "components": {
+        "Transform": {
+          "position": [0.0, 0.0, 0.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [60.0, 1.0, 60.0]
+        },
+        "MeshRenderer": {
+          "mesh": "Plane",
+          "texture": "textures/grid.png",
+          "tint": [1.0, 1.0, 1.0, 1.0],
+          "tiling": [30.0, 30.0]
+        }
+      }
+    },
+    {
+      "id": "000000005a0c0003",
+      "name": "Turntable",
+      "components": {
+        "Transform": {
+          "position": [-1.8, 0.1, 0.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [3.0, 0.2, 3.0]
+        },
+        "MeshRenderer": {
+          "mesh": "Cube",
+          "texture": "",
+          "tint": [0.35, 0.4, 0.5, 1.0],
+          "tiling": [1.0, 1.0]
+        },
+        "Spin": {
+          "degreesPerSecond": 45.0
+        }
+      },
+      "children": [
+        {
+          "id": "000000005a0c0004",
+          "name": "Pillar",
+          "components": {
+            "Transform": {
+              "position": [0.3, 5.5, 0.0],
+              "rotation": [0.0, 0.0, 0.0],
+              "scale": [0.12, 10.0, 0.12]
+            },
+            "MeshRenderer": {
+              "mesh": "Cube",
+              "texture": "textures/crate.png",
+              "tint": [1.0, 1.0, 1.0, 1.0],
+              "tiling": [1.0, 4.0]
+            }
+          }
+        },
+        {
+          "id": "000000005a0c0005",
+          "name": "Rider",
+          "components": {
+            "Transform": {
+              "position": [-0.25, 3.0, 0.0],
+              "rotation": [0.0, 45.0, 0.0],
+              "scale": [0.25, 5.0, 0.25]
+            },
+            "MeshRenderer": {
+              "mesh": "Cube",
+              "texture": "textures/crate.png",
+              "tint": [1.0, 1.0, 1.0, 1.0],
+              "tiling": [1.0, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "000000005a0c0006",
+      "name": "Wide Crate",
+      "components": {
+        "Transform": {
+          "position": [2.6, 0.5, -1.0],
+          "rotation": [0.0, -25.0, 0.0],
+          "scale": [3.0, 1.0, 0.6]
+        },
+        "MeshRenderer": {
+          "mesh": "Cube",
+          "texture": "textures/crate.png",
+          "tint": [1.0, 1.0, 1.0, 1.0],
+          "tiling": [3.0, 1.0]
+        }
+      }
+    },
+    {
+      "id": "000000005a0c0007",
+      "name": "Gem",
+      "components": {
+        "Transform": {
+          "position": [1.2, 1.0, 1.8],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "SpriteRenderer": {
+          "texture": "textures/gem.png",
+          "color": [1.0, 1.0, 1.0, 1.0],
+          "size": [1.4, 1.4],
+          "order": 0,
+          "pixelArt": true
+        }
+      }
+    },
+    {
+      "id": "000000005a0c0008",
+      "name": "Gem (behind the crate)",
+      "components": {
+        "Transform": {
+          "position": [2.9, 1.1, -2.0],
+          "rotation": [0.0, 0.0, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "SpriteRenderer": {
+          "texture": "textures/gem.png",
+          "color": [0.6, 0.9, 1.0, 1.0],
+          "size": [1.2, 1.2],
+          "order": 0,
+          "pixelArt": true
+        }
+      }
+    },
+    {
+      "id": "000000005a0c0009",
+      "name": "Gem (see-through, tilted)",
+      "components": {
+        "Transform": {
+          "position": [2.2, 1.1, 2.2],
+          "rotation": [0.0, 20.0, -30.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "SpriteRenderer": {
+          "texture": "textures/gem.png",
+          "color": [1.0, 1.0, 1.0, 0.5],
+          "size": [1.4, 1.4],
+          "order": 0,
+          "pixelArt": true
+        }
+      }
+    },
+    {
+      "id": "000000005a0c000a",
+      "name": "Sun",
+      "components": {
+        "Transform": {
+          "position": [-0.5, 3.6, -1.5],
+          "rotation": [-60.31307, 52.125015, 0.0],
+          "scale": [1.0, 1.0, 1.0]
+        },
+        "Light": {
+          "type": "Directional",
+          "enabled": true,
+          "color": [1.0, 0.96, 0.9],
+          "intensity": 0.8,
+          "range": 10.0,
+          "innerCone": 20.0,
+          "outerCone": 30.0
+        }
+      }
+    }
+  ]
+}

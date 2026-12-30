@@ -11,7 +11,8 @@ namespace ae {
 //
 //   [project]
 //   name = Gem Arena
-//   game = gem-arena        # which built-in game the runtime plays
+//   game = scene            # what the runtime plays: "scene" or a built-in game
+//   scene = scenes/main.scene.json   # the startup scene, relative to assets/
 //
 //   [runtime]
 //   window_width = 1280
@@ -22,9 +23,11 @@ struct ProjectSettings {
     static constexpr const char* kFileName = "project.ini";
 
     std::string name = "Untitled";
-    // Until projects carry their own scripts (milestone 8), a project picks
-    // one of the games built into the runtime: demo3d, gem-arena, sprite-stress.
-    std::string game = "demo3d";
+    // "scene" plays the project's startup scene. Until projects carry their own
+    // scripts (milestone 8), a project can instead pick a game built into the
+    // runtime: gem-arena or sprite-stress. ("demo3d" is the old name for scene.)
+    std::string game = "scene";
+    std::string scene;
     int windowWidth = 1280;
     int windowHeight = 720;
     bool vsync = true;

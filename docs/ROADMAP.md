@@ -51,12 +51,12 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Viewport camera controls (fly, orbit, pan, zoom, focus); picking by an ID buffer (a 1x1 R32_UINT pass, read back without stalling)
 - [x] Editor preferences (per user) and project settings (`project.ini`, also read by the runtime)
 
-## 6. ECS and scenes
+## 6. ECS and scenes ✅
 
-- [ ] EnTT registry: Transform, SpriteRenderer, MeshRenderer, Camera components
-- [ ] Hierarchy and Inspector driven by component reflection
-- [ ] Scene save/load (JSON first, binary later)
-- [ ] Play mode snapshots the scene and Stop restores it
+- [x] EnTT registry with stable entity IDs, a parent/child tree, and Transform (per-axis scale), MeshRenderer, SpriteRenderer, Camera, Light and Spin components
+- [x] Hierarchy (drag to reparent and reorder) and Inspector driven by component reflection: one table entry per component
+- [x] Scenes saved as JSON; startup scene per project; unsaved-changes prompts. (A binary format comes with packaging, milestone 10.)
+- [x] Play mode snapshots the whole scene and Stop restores it exactly
 
 ## 7. Asset pipeline
 
@@ -66,12 +66,17 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [ ] File watcher, hot-reload of assets in the editor
 - [ ] Thumbnails in the Content Browser
 
-## 8. Scripting
+## 8. C# scripting
 
-- [ ] Lua (sol2) bindings for entities, components and input
-- [ ] Script components, hot-reload on save
-- [ ] Sandboxing and error reporting into the Console
-- [ ] Move Gem Arena out of the runtime into a project of its own (needs scenes and scripting)
+- [ ] Host .NET inside the engine (CoreCLR through `hostfxr`), so the editor and runtime can run C#
+- [ ] C# API for entities, components, input and logging, generated from or checked against the component table
+- [ ] Script components: a C# class attached to an entity, with its public fields in the Inspector and saved in scenes
+- [ ] Compile a project's scripts from the editor, and hot-reload them on save (a collectible `AssemblyLoadContext`)
+- [ ] **Script editor panel**: open, edit and save `.cs` files inside the editor, with syntax highlighting, undo, find, unsaved-changes prompts, and compile errors marked on their lines
+- [ ] Script exceptions are caught and shown in the Console with file and line, without taking down the editor
+- [ ] Move Gem Arena out of the runtime into a C# project of its own
+
+C# scripts run with the same access as any program: .NET has no in-process sandbox. Only open projects you trust.
 
 ## 9. 3D rendering
 
@@ -85,8 +90,10 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 
 ## 10. Packaging
 
+- [ ] Binary scene format, cooked from the JSON
 - [ ] "Build Game" in the editor: cook assets, copy the runtime, write the project manifest
 - [ ] Runtime loads a packaged project
+- [ ] Ship compiled scripts and the .NET runtime with the game, so players don't need to install it
 - [ ] Windows and Linux release artifacts from CI
 
 ## 11. Open-source polish

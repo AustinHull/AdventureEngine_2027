@@ -62,6 +62,8 @@ cmake --build --preset headless
 
 The editor still compiles in this build, but it can't open a window.
 
+If the machine slows to a crawl while building, it's probably out of memory: each compiler process can take several hundred MB, and Ninja starts one per CPU thread. Limit it with `cmake --build --preset debug -j 3`.
+
 ## Presets
 
 | Preset | Use it for |
@@ -85,6 +87,7 @@ The golden-image tests render a sample and compare it with an image in `tests/go
 
 ```bash
 VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --frames 30 --screenshot tests/golden/scene.png
+VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --scene scenes/components.scene.json --frames 60 --screenshot tests/golden/components.png
 VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --game gem-arena --frames 240 --screenshot tests/golden/gem_arena.png
 ```
 
@@ -124,7 +127,7 @@ Then run the editor or runtime and connect the **Tracy profiler** to it. Use the
 
 | File | What | Shared? |
 |---|---|---|
-| `<project>/project.ini` | Project name, which game the runtime plays, window size, v-sync, fixed update rate | Yes: commit it with the project |
+| `<project>/project.ini` | Project name, startup scene, which game the runtime plays, window size, v-sync, fixed update rate | Yes: commit it with the project |
 | Editor preferences | Camera speed and sensitivity, invert Y, snapping steps, theme, UI scale, undo limit | No: per user, in SDL's preference folder (`~/.local/share/AdventureEngine/AdventureEditor/preferences.ini` on Linux, `%APPDATA%\AdventureEngine\AdventureEditor\` on Windows) |
 | `build/<preset>/bin/editor_layout.ini` | Dear ImGui's panel layout | No: delete it (or View > Reset Layout) to get the default layout back |
 

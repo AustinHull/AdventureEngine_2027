@@ -17,6 +17,10 @@ bool ProjectSettings::load(const std::filesystem::path& projectDir, std::string&
     }
     name = ini.get("project", "name", name);
     game = ini.get("project", "game", game);
+    if (game == "demo3d") {
+        game = "scene";
+    }
+    scene = ini.get("project", "scene", scene);
     windowWidth = std::max(320, ini.getInt("runtime", "window_width", windowWidth));
     windowHeight = std::max(240, ini.getInt("runtime", "window_height", windowHeight));
     vsync = ini.getBool("runtime", "vsync", vsync);
@@ -28,6 +32,7 @@ bool ProjectSettings::save(const std::filesystem::path& projectDir) const {
     IniFile ini;
     ini.set("project", "name", name);
     ini.set("project", "game", game);
+    ini.set("project", "scene", scene);
     ini.setInt("runtime", "window_width", windowWidth);
     ini.setInt("runtime", "window_height", windowHeight);
     ini.setBool("runtime", "vsync", vsync);

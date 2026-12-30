@@ -11,6 +11,7 @@
 #include "adventure/render/VulkanContext.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <numeric>
 
@@ -25,18 +26,38 @@ void SpriteList::begin(const glm::mat4& viewProjection) {
 }
 
 void SpriteList::draw(const Sprite& sprite) {
+    const float c = std::cos(sprite.rotation);
+    const float s = std::sin(sprite.rotation);
     if (m_groups.empty()) {
         begin(glm::mat4(1.0f));  // no camera given: draw in clip space
     }
     m_instances.push_back(SpriteInstance{
-        .position = sprite.position,
-        .size = sprite.size,
+        .center = glm::vec3(sprite.position, 0.0f),
+        .msdfRange = sprite.msdfRange,
+        .right = glm::vec3(c, s, 0.0f) * sprite.size.x,
+        .texture = sprite.texture,
+        .down = glm::vec3(-s, c, 0.0f) * sprite.size.y,  // 2D has y down
+        .pad = 0,
         .uv = sprite.uv,
         .color = sprite.color,
-        .rotation = sprite.rotation,
-        .msdfRange = sprite.msdfRange,
+    });
+    m_orders.push_back(sprite.order);
+    ++m_groups.back().count;
+}
+
+void SpriteList::draw(const WorldSprite& sprite) {
+    if (m_groups.empty()) {
+        begin(glm::mat4(1.0f));
+    }
+    m_instances.push_back(SpriteInstance{
+        .center = sprite.center,
+        .msdfRange = 0.0f,
+        .right = sprite.right,
         .texture = sprite.texture,
+        .down = sprite.down,
         .pad = 0,
+        .uv = sprite.uv,
+        .color = sprite.color,
     });
     m_orders.push_back(sprite.order);
     ++m_groups.back().count;
@@ -117,13 +138,14 @@ bool SpriteBatch::init(VulkanContext& ctx, BindlessTextures& textures) {
         }
     }
 
-    m_pipeline = buildPipeline();
+    m_pipeline = buildPipeline(false);
+    m_depthPipeline = buildPipeline(true);
     m_shaderWatcher.watch(paths::shader("sprite.vert"));
     m_shaderWatcher.watch(paths::shader("sprite.frag"));
-    return m_pipeline != VK_NULL_HANDLE;
+    return m_pipeline != VK_NULL_HANDLE && m_depthPipeline != VK_NULL_HANDLE;
 }
 
-VkPipeline SpriteBatch::buildPipeline() {
+VkPipeline SpriteBatch::buildPipeline(bool depthTest) {
     VkDevice device = m_ctx->device;
     VkShaderModule vert = vk::loadShaderModule(device, paths::shader("sprite.vert"));
     VkShaderModule frag = vk::loadShaderModule(device, paths::shader("sprite.frag"));
@@ -132,20 +154,26 @@ VkPipeline SpriteBatch::buildPipeline() {
     if (vert != VK_NULL_HANDLE && frag != VK_NULL_HANDLE) {
         // A single binding that advances once per *instance*, not per vertex:
         // all 6 vertices of a quad read the same SpriteInstance.
-        pipeline = PipelineBuilder()
-                       .shaders(vert, frag)
-                       .vertexInput({{0, sizeof(SpriteInstance), VK_VERTEX_INPUT_RATE_INSTANCE}},
-                                    {
-                                        {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, position)},
-                                        {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, uv)},
-                                        {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, color)},
-                                        {3, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(SpriteInstance, rotation)},
-                                        {4, 0, VK_FORMAT_R32_UINT, offsetof(SpriteInstance, texture)},
-                                    })
-                       .alphaBlend()
-                       .colorFormat(RenderTarget::kFormat)
-                       .layout(m_layout)
-                       .build(device);
+        PipelineBuilder builder;
+        builder.shaders(vert, frag)
+            .vertexInput({{0, sizeof(SpriteInstance), VK_VERTEX_INPUT_RATE_INSTANCE}},
+                         {
+                             {0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, center)},
+                             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SpriteInstance, right)},
+                             {2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SpriteInstance, down)},
+                             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, uv)},
+                             {4, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SpriteInstance, color)},
+                             {5, 0, VK_FORMAT_R32_UINT, offsetof(SpriteInstance, texture)},
+                         })
+            .alphaBlend()
+            .colorFormat(RenderTarget::kFormat)
+            .layout(m_layout);
+        if (depthTest) {
+            // Test but don't write: a sprite's see-through parts must not
+            // hide other sprites behind them.
+            builder.depthTest(false).depthFormat(RenderTarget::kDepthFormat);
+        }
+        pipeline = builder.build(device);
     }
     vkDestroyShaderModule(device, vert, nullptr);
     vkDestroyShaderModule(device, frag, nullptr);
@@ -156,17 +184,25 @@ void SpriteBatch::reloadShadersIfChanged(DeletionQueue& deletions) {
     if (!m_shaderWatcher.poll()) {
         return;
     }
-    VkPipeline fresh = buildPipeline();
-    if (fresh == VK_NULL_HANDLE) {
+    VkPipeline fresh = buildPipeline(false);
+    VkPipeline freshDepth = buildPipeline(true);
+    if (fresh == VK_NULL_HANDLE || freshDepth == VK_NULL_HANDLE) {
         log::warn("Sprite shader reload failed; keeping the previous pipeline");
+        vkDestroyPipeline(m_ctx->device, fresh, nullptr);
+        vkDestroyPipeline(m_ctx->device, freshDepth, nullptr);
         return;
     }
-    deletions.push([device = m_ctx->device, old = m_pipeline] { vkDestroyPipeline(device, old, nullptr); });
+    deletions.push([device = m_ctx->device, old = m_pipeline, oldDepth = m_depthPipeline] {
+        vkDestroyPipeline(device, old, nullptr);
+        vkDestroyPipeline(device, oldDepth, nullptr);
+    });
     m_pipeline = fresh;
+    m_depthPipeline = freshDepth;
     log::info("Reloaded sprite shaders");
 }
 
-void SpriteBatch::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const glm::vec4* clearColor) {
+void SpriteBatch::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const glm::vec4* clearColor,
+                         bool depthTest) {
     AE_PROFILE_FUNCTION();
     m_list.finish();
     const auto& instances = m_list.instances();
@@ -181,6 +217,35 @@ void SpriteBatch::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget&
     }
 
     target.transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    if (clearColor == nullptr || depthTest) {
+        // We blend over (and depth-test against) an earlier pass: wait for
+        // its writes. The layouts already match, so no transition does it.
+        VkMemoryBarrier2 barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+            .srcStageMask =
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            .srcAccessMask =
+                VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        };
+        VkDependencyInfo dep{
+            .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+            .memoryBarrierCount = 1,
+            .pMemoryBarriers = &barrier,
+        };
+        vkCmdPipelineBarrier2(cmd, &dep);
+    }
+    VkRenderingAttachmentInfo depth{
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = target.depthView,
+        .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+    };
     VkRenderingAttachmentInfo color{
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView = target.view,
@@ -197,6 +262,7 @@ void SpriteBatch::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget&
         .layerCount = 1,
         .colorAttachmentCount = 1,
         .pColorAttachments = &color,
+        .pDepthAttachment = depthTest ? &depth : nullptr,
     };
     vkCmdBeginRendering(cmd, &renderInfo);
 
@@ -214,7 +280,7 @@ void SpriteBatch::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget&
 
     m_lastDraws = 0;
     if (total > 0) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, depthTest ? m_depthPipeline : m_pipeline);
         const VkDescriptorSet set = m_textures->set();
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_layout, 0, 1, &set, 0, nullptr);
         const VkDeviceSize offset = 0;
@@ -244,11 +310,13 @@ void SpriteBatch::destroy() {
         return;
     }
     vkDestroyPipeline(m_ctx->device, m_pipeline, nullptr);
+    vkDestroyPipeline(m_ctx->device, m_depthPipeline, nullptr);
     vkDestroyPipelineLayout(m_ctx->device, m_layout, nullptr);
     for (GpuBuffer& buffer : m_instanceBuffers) {
         buffer.destroy();
     }
     m_pipeline = VK_NULL_HANDLE;
+    m_depthPipeline = VK_NULL_HANDLE;
     m_layout = VK_NULL_HANDLE;
     m_ctx = nullptr;
 }

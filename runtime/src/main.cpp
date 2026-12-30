@@ -1,7 +1,7 @@
 // AdventureRuntime: the player that runs a game built with the engine.
 //
 // It runs one of the built-in samples, chosen with --game:
-//   demo3d         the 3D demo scene: textured, lit crates on a grid (default)
+//   scene          the project's startup scene (default)
 //   gem-arena      a small 2D game: collect gems, avoid slimes
 //   sprite-stress  thousands of sprites through one SpriteBatch (--sprites N)
 // Later it will load a packaged project (scenes, assets, scripts) exported
@@ -12,7 +12,8 @@
 //           F12 saves screenshot.png; Esc quits.
 //
 // Usage:
-//   AdventureRuntime [--project <dir>] [--game demo3d|gem-arena|sprite-stress] [--sprites N]
+//   AdventureRuntime [--project <dir>] [--game scene|gem-arena|sprite-stress] [--sprites N]
+//                    [--scene scenes/other.scene.json]
 //   (the project's project.ini picks the game, window size and update rate
 //   unless the command line says otherwise)
 //   AdventureRuntime --headless --frames 60 --screenshot out.png
@@ -21,11 +22,12 @@
 #include <adventure/core/Application.h>
 #include <adventure/core/Log.h>
 #include <adventure/core/Project.h>
-#include <adventure/render/MeshPass.h>
 #include <adventure/render/RenderTarget.h>
 #include <adventure/render/Screenshot.h>
 #include <adventure/render/VkUtils.h>
-#include <adventure/scene/DemoScene.h>
+#include <adventure/scene/FlyCamera.h>
+#include <adventure/scene/SceneRenderer.h>
+#include <adventure/scene/SceneSerializer.h>
 
 #include "GemArenaLayer.h"
 #include "SpriteStressLayer.h"
@@ -45,30 +47,42 @@ struct RuntimeOptions {
     uint64_t maxFrames = 0;  // 0 = run until closed
     std::filesystem::path screenshotPath;
     std::filesystem::path projectDir;  // empty: the chosen game's sample project
-    std::string game;  // empty: the project's (project.ini), else demo3d
+    std::string game;   // empty: the project's (project.ini)
+    std::string scene;  // empty: the project's startup scene; relative to assets/
     bool vsyncForcedOff = false;
     uint32_t sprites = 20000;
 };
 
-// The game: the demo scene, a fly camera, and presenting to the window.
-// Gameplay (the spinning crates) runs in onFixedUpdate at a fixed 60 Hz; the
-// camera runs in onUpdate every frame so it stays responsive at any FPS.
+// Plays a scene file: loads it, steps its systems at the fixed rate and draws
+// it through its primary camera. Flying (right mouse, WASD or a gamepad)
+// takes over from the scene's camera, to look around while developing.
 class GameLayer final : public ae::Layer {
 public:
     explicit GameLayer(const RuntimeOptions& options)
         : Layer("Game"),
           m_maxFrames(options.maxFrames),
           m_screenshotPath(options.screenshotPath),
-          m_projectDir(options.projectDir) {}
+          m_assetsDir(options.projectDir / "assets"),
+          m_scenePath(options.scene) {}
 
     bool onAttach() override {
         if (app().headless() && m_maxFrames == 0) {
             m_maxFrames = 1;  // headless always terminates
         }
-        if (!m_target.create(app().vulkan(), app().outputExtent()) || !m_meshPass.init(app().vulkan())) {
+        if (m_scenePath.empty()) {
+            ae::log::error("This project has no startup scene: set 'scene' in {}", ae::ProjectSettings::kFileName);
             return false;
         }
-        return m_scene.init(app().vulkan(), m_meshPass, m_projectDir);
+        std::string error;
+        if (!ae::loadScene(m_scene, m_assetsDir / m_scenePath, error)) {
+            ae::log::error("Could not load {}: {}", (m_assetsDir / m_scenePath).string(), error);
+            return false;
+        }
+        if (m_scene.primaryCamera() == ae::kNoEntity) {
+            ae::log::warn("The scene has no camera; using a default view");
+            m_flying = true;
+        }
+        return m_target.create(app().vulkan(), app().outputExtent()) && m_renderer.init(app().vulkan(), m_assetsDir);
     }
 
     void onDetach() override {
@@ -76,8 +90,7 @@ public:
             ae::saveRenderTargetPng(app().vulkan(), m_target, m_screenshotPath);
         }
         ae::log::info("Rendered {} frames", app().frameNumber());
-        m_scene.destroy();
-        m_meshPass.destroy();
+        m_renderer.destroy();
         m_target.destroy();
     }
 
@@ -110,11 +123,18 @@ public:
             ae::saveRenderTargetPng(app().vulkan(), m_target,
                                     m_screenshotPath.empty() ? "screenshot.png" : m_screenshotPath);
         }
-        m_meshPass.reloadShadersIfChanged(app().deferredDeletes());
+        m_renderer.reloadShadersIfChanged(app().deferredDeletes());
 
         if (!app().headless()) {
             const bool looking = SDL_GetWindowRelativeMouseMode(app().window()->handle());
-            m_scene.camera.update(frame.deltaTime, ae::readFlyCameraInput(input, {.mouse = looking}));
+            const ae::FlyCameraInput fly = ae::readFlyCameraInput(input, {.mouse = looking});
+            if (!m_flying && (fly.move != glm::vec3(0.0f) || fly.lookDelta != glm::vec2(0.0f) ||
+                              fly.lookRate != glm::vec2(0.0f))) {
+                startFlying();
+            }
+            if (m_flying) {
+                m_flyCamera.update(frame.deltaTime, fly);
+            }
         }
     }
 
@@ -122,9 +142,10 @@ public:
         VkCommandBuffer cmd = frame.cmd;
 
         // Draw the scene into our offscreen target...
-        m_scene.buildDrawList(m_drawList);
         const float aspect = static_cast<float>(m_target.extent.width) / static_cast<float>(m_target.extent.height);
-        m_meshPass.record(cmd, frame.frameIndex, m_target, m_scene.view(aspect), m_drawList);
+        m_renderer.record(cmd, frame.frameIndex, m_target, m_scene,
+                          m_flying ? ae::SceneCamera::fromFlyCamera(m_flyCamera, aspect)
+                                   : ae::SceneCamera::fromEntity(m_scene, m_scene.primaryCamera(), aspect));
 
         if (frame.swapchainImage != VK_NULL_HANDLE) {
             // ...then copy it onto the swapchain image to present it.
@@ -137,13 +158,25 @@ public:
     }
 
 private:
+    // Continue from where the scene's camera is looking.
+    void startFlying() {
+        const ae::Entity camera = m_scene.primaryCamera();
+        const glm::mat4 world = m_scene.worldMatrix(camera);
+        m_flyCamera.position = glm::vec3(world[3]);
+        m_flyCamera.lookAt(m_flyCamera.position - glm::vec3(world[2]));
+        m_flyCamera.fovY = m_scene.registry().get<ae::CameraComponent>(camera).fovY;
+        m_flying = true;
+    }
+
     ae::RenderTarget m_target;
-    ae::MeshPass m_meshPass;
-    ae::DemoScene m_scene;
-    std::vector<ae::DrawItem> m_drawList;
+    ae::SceneRenderer m_renderer;
+    ae::Scene m_scene;
+    ae::FlyCamera m_flyCamera;
+    bool m_flying = false;
     uint64_t m_maxFrames = 0;
     std::filesystem::path m_screenshotPath;
-    std::filesystem::path m_projectDir;
+    std::filesystem::path m_assetsDir;
+    std::string m_scenePath;
 };
 
 bool parseArgs(int argc, char** argv, RuntimeOptions& out) {
@@ -162,6 +195,9 @@ bool parseArgs(int argc, char** argv, RuntimeOptions& out) {
             out.projectDir = argv[++i];
         } else if (arg == "--game" && hasValue) {
             out.game = argv[++i];
+        } else if (arg == "--scene" && hasValue) {
+            out.scene = argv[++i];
+            out.game = "scene";
         } else if (arg == "--sprites" && hasValue) {
             const std::string_view v = argv[++i];
             std::from_chars(v.data(), v.data() + v.size(), out.sprites);
@@ -202,6 +238,12 @@ int main(int argc, char** argv) {
     if (options.game.empty()) {
         options.game = project.game;
     }
+    if (options.game == "demo3d") {
+        options.game = "scene";  // its old name
+    }
+    if (options.scene.empty()) {
+        options.scene = project.scene;
+    }
     options.app.name = project.name;
     options.app.width = project.windowWidth;
     options.app.height = project.windowHeight;
@@ -209,7 +251,7 @@ int main(int argc, char** argv) {
     options.app.fixedTimestep = project.fixedTimestep();
 
     ae::Application app(options.app);
-    if (options.game == "demo3d") {
+    if (options.game == "scene") {
         app.pushLayer(std::make_unique<GameLayer>(options));
     } else if (options.game == "gem-arena") {
         app.pushLayer(std::make_unique<gem_arena::GemArenaLayer>(gem_arena::GemArenaLayer::Options{
@@ -221,7 +263,7 @@ int main(int argc, char** argv) {
         app.pushLayer(std::make_unique<SpriteStressLayer>(options.projectDir, options.sprites, options.maxFrames,
                                                           options.screenshotPath));
     } else {
-        ae::log::error("Unknown game '{}' (try demo3d, gem-arena or sprite-stress)", options.game);
+        ae::log::error("Unknown game '{}' (try scene, gem-arena or sprite-stress)", options.game);
         return 2;
     }
     return app.run();
