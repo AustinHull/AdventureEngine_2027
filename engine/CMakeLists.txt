@@ -29,6 +29,12 @@ add_library(AdventureEngine STATIC
     src/render/PickingPass.cpp
     src/render/BindlessTextures.cpp
     src/scene/FlyCamera.cpp
+    src/assets/AssetDatabase.cpp
+    src/assets/AudioClip.cpp
+    src/assets/Model.cpp
+    src/assets/ModelImport.cpp
+    src/assets/TextureImport.cpp
+    src/assets/Thumbnail.cpp
     src/scene/Components.cpp
     src/scene/Scene.cpp
     src/scene/ComponentRegistry.cpp
@@ -53,6 +59,8 @@ target_link_libraries(AdventureEngine
     PRIVATE
         vk-bootstrap::vk-bootstrap
         nlohmann_json::nlohmann_json
+        ae_basisu
+        ae_import_libs
         ae_stb)
 
 target_compile_definitions(AdventureEngine PUBLIC

@@ -40,6 +40,8 @@ struct DrawItem {
     glm::mat4 model{1.0f};
     glm::vec4 tint{1.0f};
     glm::vec2 tiling{1.0f};  // texture repeats
+    uint32_t firstIndex = 0;  // to draw only part of the mesh
+    uint32_t indexCount = 0;  // 0 = all of it
     uint32_t id = 0;  // for picking (PickingPass): which object this is; 0 = none
 };
 

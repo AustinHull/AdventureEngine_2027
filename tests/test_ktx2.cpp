@@ -97,14 +97,14 @@ TEST_CASE("KTX2: files that aren't KTX2 are rejected") {
     std::filesystem::remove(path);
 }
 
-TEST_CASE("KTX2: supercompressed files get a clear error") {
+TEST_CASE("KTX2: damaged zstd data is refused") {
     Ktx2Builder b;
     b.supercompression = 2;  // zstd
     const auto path = writeTemp(b.build(), "ae_test_zstd.ktx2");
     ae::ktx2::Image image;
     std::string error;
     CHECK_FALSE(ae::ktx2::load(path, image, error));
-    CHECK(error.find("supercompressed") != std::string::npos);
+    CHECK(error.find("zstd") != std::string::npos);
     std::filesystem::remove(path);
 }
 

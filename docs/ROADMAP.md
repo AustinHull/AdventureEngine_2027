@@ -58,13 +58,16 @@ Each milestone ends with something that runs and can be shown. Don't start the n
 - [x] Scenes saved as JSON; startup scene per project; unsaved-changes prompts. (A binary format comes with packaging, milestone 10.)
 - [x] Play mode snapshots the whole scene and Stop restores it exactly
 
-## 7. Asset pipeline
+## 7. Asset pipeline ✅
 
-- [ ] Asset database: UUIDs and `.meta` files
-- [ ] Importers: textures to KTX2, glTF to engine mesh, audio
-- [ ] Basis Universal and zstd-supercompressed KTX2 (via KTX-Software)
-- [ ] File watcher, hot-reload of assets in the editor
-- [ ] Thumbnails in the Content Browser
+- [x] Asset database: a stable 64-bit ID per asset in a `.meta` file next to it, so scenes survive renames and moves
+- [x] Importers, on a background thread: images to KTX2, glTF/GLB to the engine's mesh format (static geometry, base color and textures), WAV/MP3/FLAC/OGG to 16-bit WAV
+- [x] Basis Universal and zstd-supercompressed KTX2 (with `basis_universal`, which does both, instead of KTX-Software)
+- [x] Hot-reload: change, add, move or delete a file while the editor runs and it follows; a file that breaks keeps showing its last good version
+- [x] Content Browser with previews, filter, rename, delete and drag-and-drop into the Viewport and Inspector; import settings in the Inspector
+- [x] Models in scenes: `Mesh Renderer` can show an imported model
+
+Sounds can be imported and previewed in the editor. Playing them in a game isn't covered by any milestone yet; it fits best with scripting (8).
 
 ## 8. C# scripting
 
@@ -80,7 +83,7 @@ C# scripts run with the same access as any program: .NET has no in-process sandb
 
 ## 9. 3D rendering
 
-- [ ] glTF scenes, PBR materials, image-based lighting
+- [ ] PBR materials (metallic, roughness, normal maps from glTF), image-based lighting, glTF animation
 - [ ] Shadow maps (cascaded for the sun, plus point and spot light shadows)
 - [ ] Clustered lighting for hundreds of lights (today: 16 in a uniform array)
 - [ ] HDR target plus tonemapping, bloom

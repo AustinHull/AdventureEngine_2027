@@ -34,6 +34,20 @@ Json number(float v) {
     return d;
 }
 
+std::string idToText(uint64_t id) {
+    // As text: many JSON tools read numbers as doubles, which would round it.
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
+    return text;
+}
+
+bool idFromJson(const Json& json, uint64_t& id) {
+    if (!json.is_string()) return false;
+    const auto text = json.get<std::string>();
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), id, 16);
+    return ec == std::errc{} && end == text.data() + text.size() && id != 0;
+}
+
 int floatCount(FieldType type) {
     switch (type) {
         case FieldType::Float: return 1;
@@ -50,7 +64,13 @@ Json fieldToJson(const FieldInfo& field, void* component) {
         case FieldType::Bool: return *static_cast<bool*>(field.get(component));
         case FieldType::Int: return *static_cast<int*>(field.get(component));
         case FieldType::Float: return number(*static_cast<float*>(field.get(component)));
-        case FieldType::Texture: return *static_cast<std::string*>(field.get(component));
+        case FieldType::Asset: {
+            const AssetRef& ref = *static_cast<AssetRef*>(field.get(component));
+            if (ref.id == 0) {
+                return ref.path;  // empty, or an asset without an ID
+            }
+            return Json{{"id", idToText(ref.id)}, {"path", ref.path}};
+        }
         case FieldType::Enum: {
             const auto value = static_cast<size_t>(field.getEnum(component));
             return value < field.options.size() ? field.options[value] : field.options[0];
@@ -77,10 +97,20 @@ bool fieldFromJson(const FieldInfo& field, void* component, const Json& json) {
             if (!json.is_number_integer()) return false;
             *static_cast<int*>(field.get(component)) = json.get<int>();
             return true;
-        case FieldType::Texture:
-            if (!json.is_string()) return false;
-            *static_cast<std::string*>(field.get(component)) = json.get<std::string>();
+        case FieldType::Asset: {
+            AssetRef ref;
+            if (json.is_string()) {  // how scenes before asset IDs stored them
+                ref.path = json.get<std::string>();
+            } else {
+                const auto id = json.is_object() ? json.find("id") : json.end();
+                if (!json.is_object() || id == json.end() || !idFromJson(*id, ref.id)) return false;
+                if (const auto path = json.find("path"); path != json.end() && path->is_string()) {
+                    ref.path = path->get<std::string>();
+                }
+            }
+            *static_cast<AssetRef*>(field.get(component)) = std::move(ref);
             return true;
+        }
         case FieldType::Enum: {
             if (!json.is_string()) return false;
             const auto name = json.get<std::string>();
@@ -116,20 +146,6 @@ bool fieldFromJson(const FieldInfo& field, void* component, const Json& json) {
             return true;
         }
     }
-}
-
-std::string idToText(uint64_t id) {
-    // As text: many JSON tools read numbers as doubles, which would round it.
-    char text[17];
-    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(id));
-    return text;
-}
-
-bool idFromJson(const Json& json, uint64_t& id) {
-    if (!json.is_string()) return false;
-    const auto text = json.get<std::string>();
-    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), id, 16);
-    return ec == std::errc{} && end == text.data() + text.size() && id != 0;
 }
 
 Json entityJson(const Scene& scene, Entity entity, bool withChildren) {

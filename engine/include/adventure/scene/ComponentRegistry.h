@@ -21,7 +21,7 @@ enum class FieldType {
     Vec3,     // glm::vec3
     Color3,   // glm::vec3
     Color4,   // glm::vec4
-    Texture,  // std::string: an image path relative to assets/
+    Asset,    // AssetRef, of the type in FieldInfo::asset
     Enum,     // an enum; read and written through getEnum / setEnum
 };
 
@@ -40,6 +40,8 @@ struct FieldInfo {
     std::span<const char* const> options{};  // Enum: the name of each value, from 0
     int (*getEnum)(const void* component) = nullptr;
     void (*setEnum)(void* component, int value) = nullptr;
+
+    AssetType asset = AssetType::Texture;  // Asset: what kind it can be
 
     // Shown only when this returns true (e.g. cone angles, for spot lights).
     bool (*visible)(const void* component) = nullptr;

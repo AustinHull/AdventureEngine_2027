@@ -84,7 +84,32 @@ FetchContent_Declare(nlohmann_json
     GIT_SHALLOW    TRUE
     SYSTEM)
 
-FetchContent_MakeAvailable(VulkanHeaders volk vk_bootstrap VulkanMemoryAllocator SDL3 glm stb EnTT nlohmann_json)
+# --- Asset importers ---------------------------------------------------------
+# Basis Universal: compressed textures (and zstd, which it bundles). Stays on
+# 1.16.4: later versions add HDR and ASTC codecs we don't use, are eight times
+# the download, and have files that take minutes to compile.
+FetchContent_Declare(basisu
+    GIT_REPOSITORY https://github.com/BinomialLLC/basis_universal.git
+    GIT_TAG        1.16.4
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  no-cmake)  # source only: see cmake/basisu
+
+# cgltf: glTF models. dr_libs: WAV, MP3 and FLAC (stb has Ogg Vorbis).
+FetchContent_Declare(cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG        v1.15
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  no-cmake)
+FetchContent_Declare(dr_libs
+    GIT_REPOSITORY https://github.com/mackron/dr_libs.git
+    GIT_TAG        dfbebc36e7a17a0f9511798c1bd77d96f0e74413
+    SOURCE_SUBDIR  no-cmake)
+
+FetchContent_MakeAvailable(VulkanHeaders volk vk_bootstrap VulkanMemoryAllocator SDL3 glm stb EnTT nlohmann_json
+    basisu cgltf dr_libs)
+add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/basisu ${CMAKE_BINARY_DIR}/basisu)
+add_library(ae_import_libs INTERFACE)
+target_include_directories(ae_import_libs SYSTEM INTERFACE ${cgltf_SOURCE_DIR} ${dr_libs_SOURCE_DIR})
 
 # volk's static library needs the Vulkan headers we fetched above.
 target_link_libraries(volk PUBLIC Vulkan::Headers)

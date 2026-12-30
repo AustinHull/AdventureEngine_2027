@@ -39,12 +39,6 @@ ImVec4 colorFor(log::Level level) {
     return {1, 1, 1, 1};
 }
 
-bool isImage(const std::filesystem::path& path) {
-    std::string ext = path.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp" || ext == ".ktx2";
-}
-
 bool isScene(const std::filesystem::path& path) {
     return path.filename().string().ends_with(kSceneExtension);
 }
@@ -96,14 +90,25 @@ bool EditorLayer::onAttach() {
     }
     m_viewportTexture = m_imgui.addTexture(m_viewportTarget->view);
 
-    if (!m_renderer.init(app().vulkan(), m_projectDir / "assets") || !m_picking.init(app().vulkan())) {
+    m_assets.open(m_projectDir, {.background = true, .writeMeta = true});
+    if (!m_renderer.init(app().vulkan(), m_assets) || !m_picking.init(app().vulkan())) {
         return false;
     }
     applyPreferences();
     m_camera.moveSpeed = m_prefs.flySpeed;
 
-    m_contentBrowser.setRoot(m_projectDir / "assets");
-    m_contentBrowser.onOpenFile = [this](const std::filesystem::path& path) { openAsset(path); };
+    m_thumbnails.init(app().vulkan(), m_imgui, m_assets);
+    m_contentBrowser.init(m_assets, m_thumbnails);
+    m_contentBrowser.onSelect = [this](uint64_t asset) { m_selectedAsset = asset; };
+    m_contentBrowser.onOpen = [this](uint64_t asset, const std::filesystem::path& path) { openAsset(asset, path); };
+    m_contentBrowser.onRename = [this](uint64_t asset) {
+        m_dialogAsset = asset;
+        m_openRenameDialog = true;
+    };
+    m_contentBrowser.onDelete = [this](uint64_t asset) {
+        m_dialogAsset = asset;
+        m_openDeleteDialog = true;
+    };
     m_shaderRebuilder.init();
 
     // Start with the project's startup scene. If that doesn't load, start with
@@ -123,8 +128,11 @@ void EditorLayer::onDetach() {
         m_prefs.save(m_prefsPath);
     }
     m_imgui.removeTexture(m_viewportTexture);
+    m_audio.stop();
+    m_thumbnails.destroy();
     m_picking.destroy();
     m_renderer.destroy();
+    m_assets.close();
     m_viewportTarget.reset();
     m_imgui.shutdown();
 }
@@ -407,6 +415,7 @@ bool EditorLayer::openScene(const std::filesystem::path& path) {
         log::error("Could not open {}: {}", path.filename().string(), error);
         return false;
     }
+    updateAssetRefs(scene, m_assets);  // files may have moved since it was saved
     log::info("Opened {} ({} entities)", path.filename().string(), scene.size());
     setScene(std::move(scene), path);
     return true;
@@ -575,30 +584,6 @@ void EditorLayer::drawSceneDialogs() {
 // Frame
 // ---------------------------------------------------------------------------
 
-void EditorLayer::openAsset(const std::filesystem::path& path) {
-    if (!isImage(path)) {
-        if (isScene(path)) {
-            confirmUnsaved([this, path] { openScene(path); });
-        } else {
-            log::info("No editor for {} yet", path.filename().string());
-        }
-        return;
-    }
-    const Entity entity = selected();
-    const std::string texture = assetPath(m_projectDir / "assets", path);
-    auto* mesh = entity == kNoEntity ? nullptr : m_scene.registry().try_get<MeshRendererComponent>(entity);
-    auto* sprite = entity == kNoEntity ? nullptr : m_scene.registry().try_get<SpriteRendererComponent>(entity);
-    if (mesh == nullptr && sprite == nullptr) {
-        log::warn("Select something with a Mesh or Sprite Renderer first, then double-click the texture");
-        return;
-    }
-    const EntityInfo& info = m_scene.info(entity);
-    const std::string before = entityToJson(m_scene, entity, false);
-    (sprite != nullptr ? sprite->texture : mesh->texture) = texture;
-    recordEntityEdit(info.id, before, "Apply " + path.filename().string() + " to " + info.name);
-    log::info("Applied {} to {}", path.filename().string(), info.name);
-}
-
 void EditorLayer::setPlayState(PlayState next) {
     if (m_playState == PlayState::Editing && next == PlayState::Playing) {
         finishEdit();
@@ -627,7 +612,12 @@ void EditorLayer::onUpdate(const FrameContext& frame) {
     // Resize before building UI so this frame's ImGui::Image uses the new texture.
     resizeViewportIfNeeded();
     m_shaderRebuilder.poll();
-    m_renderer.reloadShadersIfChanged(app().deferredDeletes());
+    if (m_assets.update()) {
+        updateAssetRefs(m_scene, m_assets);
+        m_contentBrowser.markDirty();
+    }
+    m_renderer.update(app().deferredDeletes());
+    m_thumbnails.beginFrame(app().deferredDeletes());
 
     updateCamera(frame.deltaTime);
 
@@ -692,7 +682,7 @@ void EditorLayer::buildUi(const FrameContext& frame) {
     drawViewport();
     if (m_showHierarchy) drawHierarchy();
     if (m_showInspector) drawInspector();
-    if (m_showContent) m_contentBrowser.draw(&m_showContent, app().window()->handle());
+    if (m_showContent) m_contentBrowser.draw(&m_showContent, app().window()->handle(), m_selectedAsset);
     if (m_showConsole) drawConsole();
     if (m_showStats) drawStats(frame);
     if (m_showHistory) drawHistory();
@@ -700,6 +690,7 @@ void EditorLayer::buildUi(const FrameContext& frame) {
     if (m_showProjectSettings) drawProjectSettings();
     if (m_showDemo) ImGui::ShowDemoWindow(&m_showDemo);
     drawSceneDialogs();
+    drawAssetDialogs();
 
     // Tree changes asked for while the tree was being drawn.
     if (auto action = std::exchange(m_afterUi, nullptr)) {
@@ -1090,28 +1081,6 @@ void EditorLayer::drawHierarchy() {
     ImGui::End();
 }
 
-// An asset path with a list of the project's images to pick from.
-bool EditorLayer::drawTextureField(const char* label, std::string& path) {
-    bool changed = false;
-    if (ImGui::BeginCombo(label, path.empty() ? "(none)" : path.c_str())) {
-        if (ImGui::IsWindowAppearing()) {
-            m_assetList = findAssets(isImage);
-        }
-        if (ImGui::Selectable("(none)", path.empty()) && !path.empty()) {
-            path.clear();
-            changed = true;
-        }
-        for (const std::string& image : m_assetList) {
-            if (ImGui::Selectable(image.c_str(), image == path) && image != path) {
-                path = image;
-                changed = true;
-            }
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
-}
-
 // Every component of the entity, field by field, from the reflection table.
 bool EditorLayer::drawComponents(Entity entity) {
     entt::registry& registry = m_scene.registry();
@@ -1150,8 +1119,8 @@ bool EditorLayer::drawComponents(Entity entity) {
                     }
                     case FieldType::Color3: changed = ImGui::ColorEdit3(field.label, f); break;
                     case FieldType::Color4: changed = ImGui::ColorEdit4(field.label, f); break;
-                    case FieldType::Texture:
-                        changed = drawTextureField(field.label, *static_cast<std::string*>(value));
+                    case FieldType::Asset:
+                        changed = drawAssetField(field.label, *static_cast<AssetRef*>(value), field.asset);
                         break;
                     case FieldType::Enum: {
                         int current = field.getEnum(component);
@@ -1184,6 +1153,12 @@ bool EditorLayer::drawComponents(Entity entity) {
 
 void EditorLayer::drawInspector() {
     if (!ImGui::Begin(kInspector, &m_showInspector)) {
+        ImGui::End();
+        return;
+    }
+
+    if (m_selectedAsset != 0 && m_assets.find(m_selectedAsset) != nullptr) {
+        drawAssetInspector();
         ImGui::End();
         return;
     }
@@ -1427,7 +1402,7 @@ void EditorLayer::drawStats(const FrameContext& frame) {
         ImGui::Text("Frame: %llu", static_cast<unsigned long long>(frame.frameNumber));
         ImGui::Text("Entities: %zu", m_scene.size());
         ImGui::Text("Draw calls: %zu", m_renderer.drawCalls());
-        ImGui::Text("Textures: %zu", m_renderer.textureCount());
+        ImGui::Text("Loaded: %zu textures, %zu models", m_renderer.textureCount(), m_renderer.modelCount());
         ImGui::Text("Undo steps: %zu", m_undo.commands().size());
         ImGui::Text("Viewport: %u x %u", m_viewportTarget->extent.width, m_viewportTarget->extent.height);
         ImGui::Text("Window: %u x %u", frame.swapchainExtent.width, frame.swapchainExtent.height);

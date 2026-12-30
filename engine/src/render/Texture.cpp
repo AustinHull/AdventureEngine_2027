@@ -226,7 +226,7 @@ bool Texture::loadFromFile(VulkanContext& ctx, const std::filesystem::path& path
     if (path.extension() == ".ktx2") {
         ktx2::Image ktx;
         std::string error;
-        if (!ktx2::load(path, ktx, error)) {
+        if (!ktx2::load(path, ktx, error, ctx.supportsBC)) {
             log::error("Could not load texture '{}': {}", path.string(), error);
             return false;
         }
@@ -297,7 +297,8 @@ VkSampler createSampler(VulkanContext& ctx, bool linear, bool repeat) {
         .anisotropyEnable = linear ? VK_TRUE : VK_FALSE,
         .maxAnisotropy = std::min(16.0f, ctx.properties.limits.maxSamplerAnisotropy),
         .minLod = 0.0f,
-        .maxLod = VK_LOD_CLAMP_NONE,
+        // Pixel art always uses the full image: smaller mips would blur it.
+        .maxLod = linear ? VK_LOD_CLAMP_NONE : 0.0f,
     };
     VkSampler sampler = VK_NULL_HANDLE;
     AE_VK_CHECK(vkCreateSampler(ctx.device, &info, nullptr, &sampler));

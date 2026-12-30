@@ -1,5 +1,6 @@
 #pragma once
 
+#include "adventure/assets/AssetRef.h"
 #include "adventure/render/Light.h"
 
 #include <glm/mat3x3.hpp>
@@ -36,18 +37,20 @@ struct TransformComponent {
     static TransformComponent fromMatrix(const glm::mat4& matrix);
 };
 
-enum class MeshShape : uint32_t { Cube = 0, Plane = 1 };  // both 1 unit across; Plane faces +Y
+// Cube and Plane are built in, 1 unit across; Plane faces +Y. Model uses `model`.
+enum class MeshShape : uint32_t { Cube = 0, Plane = 1, Model = 2 };
 
 struct MeshRendererComponent {
     MeshShape mesh = MeshShape::Cube;
-    std::string texture;        // relative to the project's assets/ folder; empty = plain white
+    AssetRef model;             // an imported glTF file
+    AssetRef texture;           // empty = the model's own textures, or plain white
     glm::vec4 tint{1.0f};
     glm::vec2 tiling{1.0f};     // how many times the texture repeats across the mesh
 };
 
 // A flat image in the entity's XY plane, facing +Z, visible from both sides.
 struct SpriteRendererComponent {
-    std::string texture;
+    AssetRef texture;
     glm::vec4 color{1.0f};
     glm::vec2 size{1.0f};       // world units, before the transform's scale
     int order = 0;              // higher draws on top; equal orders sort by distance

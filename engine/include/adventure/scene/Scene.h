@@ -130,6 +130,11 @@ struct SceneCamera {
     static SceneCamera fromFlyCamera(const FlyCamera& camera, float aspect);
 };
 
+class AssetDatabase;
+// Brings every asset reference in the scene up to date: fills in IDs for
+// references that only have a path, and paths for assets that have moved.
+void updateAssetRefs(Scene& scene, const AssetDatabase& assets);
+
 // A camera and a sun: what File > New Scene starts with.
 Scene makeDefaultScene();
 
