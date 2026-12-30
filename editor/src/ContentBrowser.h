@@ -27,6 +27,8 @@ public:
     void openImportDialog(SDL_Window* window);
 
     void draw(bool* open, SDL_Window* window);
+    // Re-reads the folder on the next draw, e.g. after something saved a file there.
+    void markDirty() { m_dirty = true; }
 
     // Called when a file (not a folder) is double-clicked.
     std::function<void(const std::filesystem::path&)> onOpenFile;

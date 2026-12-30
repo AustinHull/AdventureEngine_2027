@@ -85,6 +85,11 @@ public:
     // Undoes or redoes until cursor() == index (for clicking in a history list).
     void jumpTo(size_t index);
 
+    // For "unsaved changes": call markSaved() after saving; isModified() is
+    // then true until undo or redo comes back to exactly that point.
+    void markSaved() { m_saved = m_cursor; }
+    bool isModified() const { return m_saved != m_cursor; }
+
     void setLimit(size_t limit);
     size_t limit() const { return m_limit; }
 
@@ -94,6 +99,8 @@ private:
     std::vector<std::unique_ptr<Command>> m_commands;
     size_t m_cursor = 0;
     size_t m_limit;
+    static constexpr size_t kUnreachable = static_cast<size_t>(-1);
+    size_t m_saved = 0;  // the cursor position that matches the file, or kUnreachable
 };
 
 }  // namespace ae

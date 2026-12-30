@@ -4,10 +4,11 @@ The editor opens this project by default. Files you drag onto the editor window,
 
 ```
 assets/
-  textures/   images (.png, .jpg, later .ktx2)
+  textures/   images (.png, .jpg, .ktx2)
   models/     meshes (.gltf, .glb)
-  scripts/    gameplay scripts (.lua, from milestone 8)
-  scenes/     saved scenes (from milestone 6)
+  scripts/    gameplay scripts (.cs, from milestone 8)
+  scenes/     scenes (.scene.json): main is the startup scene, components shows
+              parenting, per-axis scale, tiling and sprites
 ```
 
 Open another project with `AdventureEditor --project path/to/MyGame`.

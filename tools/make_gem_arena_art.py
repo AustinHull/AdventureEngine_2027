@@ -211,6 +211,8 @@ def main():
         lines.append(f"sprite {name} {cx + 1} {cy + 1} {SIZE} {SIZE}")  # the 16x16 inside the border
     atlas.save(out_dir / "gem_arena.png", optimize=True)
     (out_dir / "gem_arena.atlas").write_text("\n".join(lines) + "\n")
+    if len(sys.argv) <= 1:  # one loose sprite, for the Sandbox project's component sample
+        gem(0).save(ROOT / "samples" / "Sandbox" / "assets" / "textures" / "gem.png")
     print(f"Wrote {out_dir / 'gem_arena.png'} ({atlas.width}x{atlas.height}, {len(SPRITES)} sprites)")
 
 

@@ -149,7 +149,9 @@ void PickingPass::record(VkCommandBuffer cmd, uint32_t frameIndex, VkExtent2D ex
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
 
     for (const DrawItem& item : items) {
-        if (item.mesh == nullptr || item.id == 0) {
+        // Items with ID 0 (static scenery) are drawn too: they pick nothing,
+        // but still hide what's behind them, like on screen.
+        if (item.mesh == nullptr) {
             continue;
         }
         PickPush pc{viewProjection * item.model, item.id};

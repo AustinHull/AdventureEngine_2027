@@ -9,9 +9,9 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–5 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+> **Status: milestones 1–6 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 
-![AdventureEditor: a crate selected in the Viewport with the move gizmo, next to the Hierarchy, Inspector, Content Browser and Stats](docs/images/editor.png)
+![AdventureEditor: the components sample scene, with a child entity selected, the entity tree on the left and its components on the right](docs/images/editor.png)
 
 ## What works today
 
@@ -24,6 +24,8 @@ It ships as two programs on one engine:
 
 **Editor**
 - A Viewport with editor camera controls: fly, orbit, pan, zoom and focus on the selection
+- New, open and save scenes, with a prompt before anything that would lose unsaved changes
+- An entity tree with drag-and-drop parenting, duplicate and delete, and an Inspector to add, edit and remove components
 - Click any object to select it (an ID-buffer pass finds exactly what's under the mouse), with a selection box
 - Move, rotate and scale gizmos (ImGuizmo) for objects and lights, with snapping and local/world axes
 - Undo and redo for every scene edit, with a History panel to jump to any step
@@ -33,6 +35,11 @@ It ships as two programs on one engine:
 - Content Browser with drag-and-drop import (double-click an image to apply it to the selected object), plus a Console and Stats
 - Play / Pause / Stop: Stop restores the scene as it was before Play
 
+**Scenes**
+- Entities and components (EnTT): Transform, Mesh Renderer, Sprite Renderer, Camera, Light and Spin, in a parent/child tree
+- Scenes are readable JSON files in the project's `assets/scenes/`, edited in the editor and played by the runtime
+- One table describes every component's fields; the Inspector, scene files, undo and play mode all work from it, so adding a component is one struct and one table entry
+
 **2D**
 - A sprite batcher: tens of thousands of sprites in one draw call, sorted by draw order, any mix of textures (20,000 sprites take 1.4 ms a frame in a release build on a GTX 1650)
 - Texture atlases, an orthographic 2D camera, and tilemaps with wall collision
@@ -40,7 +47,7 @@ It ships as two programs on one engine:
 - **Gem Arena**, a small game: collect gems, dodge slimes ([screenshot](docs/images/gem_arena.png))
 
 **Runtime**
-- Plays a project (`--project <dir>`): its `project.ini` picks the game (3D demo, Gem Arena or a sprite stress test), window size and update rate. Runs in a window or headless for CI, with screenshots for automated checks
+- Plays a project (`--project <dir>`): its `project.ini` picks the startup scene or a built-in game (Gem Arena or a sprite stress test), window size and update rate. Runs in a window or headless for CI, with screenshots for automated checks
 
 **Engine structure**
 - Programs are built from layers pushed onto one `Application`; gameplay runs on a fixed 60 Hz timestep
@@ -59,8 +66,10 @@ It ships as two programs on one engine:
 | Editor Viewport | W / E / R, Ctrl while dragging | Move / rotate / scale gizmo; flip snapping |
 | Editor Viewport | Shift + middle drag (or Alt + left drag) | Orbit around the selection |
 | Editor Viewport | Middle drag, mouse wheel, F | Pan, zoom (fly speed while flying), focus on the selection |
-| Editor | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z), Delete | Undo, redo, delete the selected light |
-| Editor Hierarchy | Add Light | Add a directional, point or spot light in front of the camera |
+| Editor | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z), Delete | Undo, redo, delete the selection |
+| Editor Hierarchy | Add Entity, right-click, drag | Create; add a child, duplicate or delete; reparent or reorder |
+| Editor | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New, open, save, save as |
+| Editor | Ctrl+D | Duplicate the selection |
 | Runtime | F12 / Esc | Save `screenshot.png` / quit |
 | Gem Arena | W A S D, arrow keys, left stick or D-pad | Move |
 | Gem Arena | Enter, Space, (A) or Start | Start / play again |
@@ -109,11 +118,11 @@ engine/      Engine core library (Adventure::Engine)
   include/adventure/core       Application, layers, input, fixed timestep, logging, profiling
   include/adventure/platform   Window (SDL3)
   include/adventure/render     Vulkan context, swapchain, textures, lights, 3D and sprite passes, atlases, fonts
-  include/adventure/scene      Fly and 2D cameras, tilemaps, the 3D demo scene
+  include/adventure/scene      Scenes (entities, components, reflection, JSON files, rendering), cameras, tilemaps
 editor/      AdventureEditor: the developer kit (Dear ImGui)
 runtime/     AdventureRuntime: the game player
 shaders/     GLSL sources, compiled to SPIR-V at build time
-samples/     Sample projects: Sandbox (3D demo) and GemArena (2D game, its source and assets)
+samples/     Sample projects: Sandbox (3D scenes) and GemArena (2D game, its source and assets)
 cmake/       Build helpers (dependencies, shaders, warnings)
 tests/       Unit tests (doctest), image diff tool, golden images
 tools/       Asset tools: png_to_ktx2.py (PNG to KTX2), bake_font.py (MSDF fonts),
@@ -142,6 +151,8 @@ docs/        Architecture, roadmap, build guide, Vulkan notes
 [glslang](https://github.com/KhronosGroup/glslang) ·
 [doctest](https://github.com/doctest/doctest) ·
 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) ·
+[EnTT](https://github.com/skypjack/entt) ·
+[nlohmann/json](https://github.com/nlohmann/json) ·
 [Tracy](https://github.com/wolfpld/tracy) ·
 [msdf-atlas-gen](https://github.com/Chlumsky/msdf-atlas-gen) and [FreeType](https://freetype.org) (font baking only)
 

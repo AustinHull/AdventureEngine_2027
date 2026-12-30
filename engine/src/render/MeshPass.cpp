@@ -53,7 +53,8 @@ struct PushConstants {
     glm::mat4 model;
     glm::vec4 tint;
     uint32_t textureIndex;
-    uint32_t pad[3];
+    uint32_t pad;  // vec2 is 8-byte aligned
+    glm::vec2 tiling;
 };
 static_assert(sizeof(PushConstants) <= 128, "Vulkan only guarantees 128 bytes of push constants");
 
@@ -198,7 +199,7 @@ void MeshPass::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& ta
         .imageView = target.depthView,
         .imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,  // depth isn't needed after this pass
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,  // sprites in the scene test against it
     };
     depth.clearValue.depthStencil = {1.0f, 0};  // far plane
 
@@ -233,7 +234,7 @@ void MeshPass::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& ta
         if (item.mesh == nullptr || item.texture == BindlessTextures::kInvalid) {
             continue;
         }
-        PushConstants pc{.model = item.model, .tint = item.tint, .textureIndex = item.texture, .pad = {}};
+        PushConstants pc{.model = item.model, .tint = item.tint, .textureIndex = item.texture, .pad = 0, .tiling = item.tiling};
         vkCmdPushConstants(cmd, m_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pc),
                            &pc);
 

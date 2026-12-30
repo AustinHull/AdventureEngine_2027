@@ -29,7 +29,11 @@ add_library(AdventureEngine STATIC
     src/render/PickingPass.cpp
     src/render/BindlessTextures.cpp
     src/scene/FlyCamera.cpp
-    src/scene/DemoScene.cpp
+    src/scene/Components.cpp
+    src/scene/Scene.cpp
+    src/scene/ComponentRegistry.cpp
+    src/scene/SceneSerializer.cpp
+    src/scene/SceneRenderer.cpp
     src/scene/Camera2D.cpp
     src/scene/Tilemap.cpp
     src/render/Screenshot.cpp
@@ -45,8 +49,10 @@ target_link_libraries(AdventureEngine
         GPUOpen::VulkanMemoryAllocator
         SDL3::SDL3-static
         glm::glm
+        EnTT::EnTT
     PRIVATE
         vk-bootstrap::vk-bootstrap
+        nlohmann_json::nlohmann_json
         ae_stb)
 
 target_compile_definitions(AdventureEngine PUBLIC
@@ -63,3 +69,9 @@ endif()
 
 add_dependencies(AdventureEngine ae_shaders)
 ae_set_warnings(AdventureEngine)
+
+# EnTT and nlohmann/json make more template code than MSVC's default object
+# format can hold. PUBLIC: anything using a Scene includes EnTT too.
+if(MSVC)
+    target_compile_options(AdventureEngine PUBLIC /bigobj)
+endif()

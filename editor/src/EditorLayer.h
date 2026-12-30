@@ -8,10 +8,11 @@
 #include <adventure/core/Application.h>
 #include <adventure/core/Project.h>
 #include <adventure/core/UndoStack.h>
-#include <adventure/render/MeshPass.h>
 #include <adventure/render/PickingPass.h>
 #include <adventure/render/RenderTarget.h>
-#include <adventure/scene/DemoScene.h>
+#include <adventure/scene/FlyCamera.h>
+#include <adventure/scene/Scene.h>
+#include <adventure/scene/SceneRenderer.h>
 
 #include <glm/vec2.hpp>
 #include <imgui.h>
@@ -19,6 +20,7 @@
 #include <ImGuizmo.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,20 +29,13 @@ namespace ae::editor {
 
 enum class PlayState { Editing, Playing, Paused };
 
-// The scene settings that aren't an object or a light.
-struct Environment {
-    float ambient = 0.0f;
-    glm::vec4 clearColor{0.0f};
-    bool operator==(const Environment&) const = default;
-};
-
 // AdventureEditor: the developer kit. A layer on an ordinary engine
 // Application: the scene renders into an offscreen target, shown in a
 // dockable Viewport panel and surrounded by tools.
 //
 // The code is split in two files: EditorLayer.cpp (lifecycle, menus, panels,
-// undo) and EditorViewport.cpp (the Viewport: camera controls, gizmos,
-// picking, light icons).
+// undo, scene files) and EditorViewport.cpp (the Viewport: camera controls,
+// gizmos, picking, icons).
 class EditorLayer final : public Layer {
 public:
     explicit EditorLayer(std::filesystem::path projectDir);
@@ -62,36 +57,73 @@ private:
     void drawToolbar();
     void drawHierarchy();
     void drawInspector();
-    void drawLightInspector(int index);
+    void drawEntityNode(Entity entity);
+    void handleEntityDrop(Entity target);
+    void drawAddEntityMenu(Entity parent);
+    bool drawComponents(Entity entity);  // true if something changed this frame
+    bool drawTextureField(const char* label, std::string& path);
     void drawConsole();
     void drawStats(const FrameContext& frame);
     void drawHistory();
     void drawPreferences();
     void drawProjectSettings();
+    void drawSceneDialogs();
 
     void resizeViewportIfNeeded();
     void openAsset(const std::filesystem::path& path);
     void setPlayState(PlayState next);
     void applyPreferences();
-    void selectObject(int index);
-    void selectLight(int index);
 
-    // Undo: every change to the scene goes through these, which record a
-    // command holding the old and new value. Nothing is recorded in play mode
-    // (Stop restores the scene anyway).
+    // Selection is by EntityInfo::id, which survives undo and reloading.
+    // select() takes effect at the start of the next frame, so a value being
+    // typed for the old entity is still applied to it. Static scenery can't
+    // be selected.
+    void select(uint64_t id) { m_nextSelection = id; }
+    void select(Entity entity) { select(entity == kNoEntity ? 0 : m_scene.info(entity).id); }
+    void applySelection();
+    Entity selected() const;  // kNoEntity if nothing is
+
+    // Undo: every change to the scene is recorded through these, as text from
+    // SceneSerializer, by entity ID. Nothing is recorded in play mode (Stop
+    // restores the scene anyway).
     bool canRecord() const { return m_playState == PlayState::Editing; }
-    void recordObjectEdit(int index, const SceneObject& before, const std::string& what);
-    void recordLightEdit(int index, const Light& before, const std::string& what);
-    void recordEnvironmentEdit(const Environment& before);
-    void addLight(Light light);
-    void deleteLight(int index);
+    void recordEntityEdit(uint64_t id, const std::string& before, const std::string& what);
+    void recordCreated(Entity entity, const std::string& what);
+    void deleteEntity(Entity entity);
+    void duplicateEntity(Entity entity);
+    void moveEntity(Entity entity, Entity parent, int index);
     void undo();
     void redo();
+
+    // One Inspector edit, from its first change until the widget is let go:
+    // a two-second drag is one undo step.
+    struct EditSession {
+        bool open = false;
+        uint64_t entity = 0;  // 0 = the environment
+        std::string before;
+        SceneEnvironment environmentBefore;
+        std::string what;
+        unsigned int widget = 0;
+    };
+    void trackEdit(bool changed, uint64_t entity, const std::string& before, const SceneEnvironment& environmentBefore,
+                   const std::string& what);
+    void finishEdit();
+
+    // Scene files. Anything that would lose unsaved changes goes through
+    // confirmUnsaved(), which asks first.
+    void newScene();
+    bool openScene(const std::filesystem::path& path);
+    void saveScene();
+    bool saveSceneTo(const std::filesystem::path& path);
+    void setScene(Scene scene, const std::filesystem::path& path);
+    void confirmUnsaved(std::function<void()> action);
+    void updateTitle();
+    std::vector<std::string> findAssets(bool (*accept)(const std::filesystem::path&)) const;
 
     // --- EditorViewport.cpp: the Viewport panel -----------------------------
     void drawViewport();
     void drawViewportToolbar(const ImVec2& origin);
-    void drawLightIcons(const ImVec2& imageMin, const ImVec2& imageSize);
+    void drawIcons(const ImVec2& imageMin, const ImVec2& imageSize);
     void drawSelectionBox(const ImVec2& imageMin, const ImVec2& imageSize);
     void drawGizmo(const ImVec2& imageMin, const ImVec2& imageSize);
     void handleViewportMouse(const ImVec2& imageMin, const ImVec2& imageSize);
@@ -116,28 +148,37 @@ private:
     std::unique_ptr<RenderTarget> m_viewportTarget = std::make_unique<RenderTarget>();
     VkDescriptorSet m_viewportTexture = VK_NULL_HANDLE;
     VkExtent2D m_requestedViewportExtent{1280, 720};
-    MeshPass m_meshPass;
-    DemoScene m_scene;
-    std::vector<DrawItem> m_drawList;
+    SceneRenderer m_renderer;
+    Scene m_scene;
+    FlyCamera m_camera;  // the editor's own view, not part of the scene
+    std::filesystem::path m_scenePath;  // empty until the scene is saved somewhere
+    std::string m_title;
 
-    // Play mode works on the live objects; Stop restores this snapshot.
+    // Play mode changes the live scene; Stop loads this back.
     PlayState m_playState = PlayState::Editing;
-    std::vector<SceneObject> m_editSnapshot;
-    std::vector<Light> m_editLightSnapshot;
-    // What the Inspector shows: an object, a light, or nothing. At most one is >= 0.
-    int m_selected = 1;
-    int m_selectedLight = -1;
+    std::string m_playSnapshot;
 
-    // Values from when the current Inspector edit or gizmo drag began.
-    SceneObject m_editBeforeObject;
-    Light m_editBeforeLight;
-    Environment m_editBeforeEnvironment;
-    std::string m_editWhat;
+    uint64_t m_selection = 0;  // 0 = nothing
+    uint64_t m_nextSelection = 0;
+    EditSession m_edit;
+    std::string m_gizmoBefore;  // the entity when the current gizmo drag began
+    std::function<void()> m_afterUi;  // a change to make once the panels are drawn
+    char m_nameBuffer[256] = {};
+    uint64_t m_nameBufferEntity = 0;
+
+    // Dialogs.
+    std::function<void()> m_pendingAction;  // waiting for an answer about unsaved changes
+    bool m_openUnsavedDialog = false;
+    bool m_openSaveAsDialog = false;
+    bool m_openOpenDialog = false;
+    bool m_quitConfirmed = false;
+    char m_saveAsBuffer[128] = {};
+    std::vector<std::string> m_assetList;  // refreshed when a list of assets opens
 
     // Viewport state.
     bool m_viewportHovered = false;
     bool m_viewportFocused = false;
-    bool m_lightIconHovered = false;
+    bool m_iconHovered = false;
     bool m_cameraLooking = false;             // right mouse: fly
     bool m_orbiting = false;                  // Alt + left mouse: orbit
     bool m_panning = false;                   // middle mouse: pan

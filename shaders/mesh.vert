@@ -13,6 +13,7 @@ layout(push_constant) uniform Push {
     mat4 model;
     vec4 tint;
     uint textureIndex;  // slot in the bindless texture array
+    vec2 tiling;        // how many times the texture repeats
 } pc;
 
 layout(location = 0) in vec3 inPosition;
@@ -26,9 +27,13 @@ layout(location = 2) out vec2 vUV;
 void main() {
     vec4 world = pc.model * vec4(inPosition, 1.0);
     vWorldPos = world.xyz;
-    // mat3(model) is only a correct normal matrix for uniform scale; the
-    // inverse-transpose comes with non-uniform scale support later.
-    vNormal = mat3(pc.model) * inNormal;
-    vUV = inUV;
+    // Normals need the inverse-transpose of the model matrix, or squashed
+    // objects would be lit wrongly. The cofactor matrix is the same thing
+    // times the determinant, and is just three cross products. The fragment
+    // shader normalizes, so only the determinant's sign (mirroring) matters.
+    mat3 m = mat3(pc.model);
+    mat3 cofactor = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
+    vNormal = cofactor * inNormal * sign(dot(m[0], cofactor[0]));
+    vUV = inUV * pc.tiling;
     gl_Position = scene.viewProjection * world;
 }

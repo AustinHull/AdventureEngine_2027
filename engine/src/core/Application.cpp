@@ -176,7 +176,10 @@ void Application::processEvents() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         m_input.handleEvent(event);
-        m_layers.dispatchEvent(event);
+        const bool handled = m_layers.dispatchEvent(event);
+        if (handled && (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)) {
+            continue;  // a layer wants to stay open, e.g. to ask about unsaved changes
+        }
         switch (event.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:

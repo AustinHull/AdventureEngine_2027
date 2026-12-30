@@ -146,7 +146,7 @@ void ContentBrowser::draw(bool* open, SDL_Window* window) {
             }
         }
         if (ImGui::IsItemHovered() && !entry.is_directory()) {
-            ImGui::SetTooltip("Double-click to open%s", iconFor(entry)[1] == 'I' ? " (applies to the selected object)" : "");
+            ImGui::SetTooltip("Double-click to open%s", iconFor(entry)[1] == 'I' ? " (applies to the selection)" : "");
         }
     }
 

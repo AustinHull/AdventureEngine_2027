@@ -5,6 +5,9 @@
 namespace ae {
 
 void UndoStack::push(std::unique_ptr<Command> command) {
+    if (m_saved != kUnreachable && m_saved > m_cursor) {
+        m_saved = kUnreachable;  // the saved state is one of those being dropped
+    }
     m_commands.resize(m_cursor);  // drop anything that was undone
     m_commands.push_back(std::move(command));
     m_cursor = m_commands.size();
@@ -26,6 +29,7 @@ void UndoStack::redo() {
 void UndoStack::clear() {
     m_commands.clear();
     m_cursor = 0;
+    m_saved = 0;
 }
 
 void UndoStack::jumpTo(size_t index) {
@@ -49,6 +53,9 @@ void UndoStack::trim() {
         const size_t excess = m_commands.size() - m_limit;
         m_commands.erase(m_commands.begin(), m_commands.begin() + static_cast<std::ptrdiff_t>(excess));
         m_cursor -= std::min(m_cursor, excess);
+        if (m_saved != kUnreachable) {
+            m_saved = m_saved >= excess ? m_saved - excess : kUnreachable;
+        }
     }
 }
 

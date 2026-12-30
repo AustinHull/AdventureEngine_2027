@@ -106,7 +106,11 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | `render/PipelineBuilder` | Graphics pipeline creation with sensible defaults |
 | `render/MeshPass` | Lit, textured, depth-tested meshes; per-frame UBO; shader hot-reload |
 | `scene/FlyCamera` | First-person camera; Vulkan-correct projection |
-| `scene/DemoScene` | Hand-built scene shared by runtime and editor (stand-in for the ECS) |
+| `scene/Scene` | Entities in an EnTT registry, the parent/child tree, world matrices, systems, `SceneCamera` |
+| `scene/Components` | The component structs |
+| `scene/ComponentRegistry` | Reflection: which components exist and what fields they have |
+| `scene/SceneSerializer` | Scenes and single entities to and from JSON |
+| `scene/SceneRenderer` | Draws a `Scene`: meshes and lights, then sprites; texture cache |
 | `render/Screenshot` | GPU-to-CPU readback, written as PNG |
 | `render/VkUtils` | `AE_VK_CHECK`, image barriers, blits, shader loading |
 
@@ -119,7 +123,7 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | View-projection, camera position, ambient, up to 16 lights | Uniform buffer in **set 0** (one per frame in flight) | Once per frame |
 | Every texture | Bindless array in **set 1**, bound once per pass | When textures load |
 | Which texture to use | Index in push constants | Per draw |
-| Model matrix, tint | **Push constants** | Per draw |
+| Model matrix, tint, tiling | **Push constants** | Per draw |
 
 **Lights.** `render/Light.h` defines directional, point and spot lights. Each frame `MeshPass` packs the enabled ones (up to `MeshPass::kMaxLights` = 16) into a fixed-size array in the set 0 uniform buffer, and `mesh.frag` loops over them. A directional light lights everything from one direction. Point and spot lights fade with inverse-square distance, smoothly cut to zero at their range; spot lights also fade between an inner and outer cone angle. In the editor, a directional light's `position` is only where its icon is drawn. Hundreds of lights need clustered or tiled lighting, which is milestone 9.
 
@@ -143,17 +147,31 @@ See [ROADMAP.md](ROADMAP.md). The big upcoming structural pieces:
 - **Render graph:** passes declare which resources they read and write; barriers and transient images are derived automatically. It replaces the conservative `transitionImage()` helper.
 - **ECS (EnTT) and scene serialization:** the Hierarchy and Inspector become real, and play mode snapshots and restores the scene.
 - **Asset database:** every asset gets a UUID and a `.meta` sidecar, imports convert to engine formats, and a file watcher triggers hot-reload.
-- **Scripting:** Lua (sol2) first, sandboxed so a broken script can't crash the editor.
+- **Scripting:** C#, on .NET hosted inside the engine, written in a script editor panel or any other editor. Exceptions in scripts are caught and reported instead of crashing the editor, but scripts aren't sandboxed: .NET has no in-process sandbox.
+
+## Scenes
+
+A `Scene` ([scene/Scene.h](../engine/include/adventure/scene/Scene.h)) is a set of entities in an EnTT registry. An entity is just a handle; what it is depends on its **components**, which are plain structs. Every entity has an `EntityInfo` (a stable 64-bit ID, a name, its parent and children) and a `TransformComponent` relative to its parent. Handles are only good until the scene is reloaded, so anything that lasts longer (undo, selection, files) uses the ID. A scene holds no GPU objects: it can be built, saved and tested without a window. `SceneRenderer` draws one, given a `SceneCamera` from a camera entity (the runtime) or a `FlyCamera` (the editor).
+
+**Reflection.** C++20 can't list a struct's members, so [ComponentRegistry.cpp](../engine/src/scene/ComponentRegistry.cpp) describes each component once: its fields, their types, limits, labels and tooltips, and when they apply. The Inspector draws widgets from that table, the serializer reads and writes files from it, and undo and play mode use the serializer. **To add a component:** write the struct in `Components.h`, describe it in the table, and give it behaviour in `Scene::update` or `SceneRenderer`. Nothing in the editor changes.
+
+**Scene files** are JSON, ending in `.scene.json`. Floats are written as the shortest decimal that reads back to exactly the same value, and number lists stay on one line, so files are readable and diffs are small. Missing fields keep their defaults, so adding a field doesn't break old scenes; unknown components, wrong types, duplicate IDs and newer versions are refused with a reason, and a failed load leaves the open scene alone. Saving writes a temporary file and then renames it.
+
+**Conventions.** World space is y up. Cameras and lights point along local -Z, as in glTF. Rotations are Euler angles applied Y, then X, then Z. Reparenting keeps an entity where it is on screen, except that skew (from a rotated child of a stretched parent) can't be stored and is dropped.
+
+**Sprites in a scene** are quads in the entity's XY plane. They're drawn after the meshes with the depth test on and depth writes off, sorted by `order` and then back to front, in one draw call. They keep their exact colors: lights don't affect them.
+
+**Play mode** saves the scene to a string on Play and loads it back on Stop. IDs survive, so the selection does too.
 
 ## Editor
 
-The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, undo) and `EditorViewport.cpp` (camera controls, gizmos, picking, light icons).
+The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, undo, scene files) and `EditorViewport.cpp` (camera controls, gizmos, picking, icons).
 
-**Undo/redo** ([core/UndoStack.h](../engine/include/adventure/core/UndoStack.h)) uses the command pattern: each edit is a `Command` that can undo and redo itself, usually a `ValueCommand<T>` holding the old and new value and a function that puts a value back (and selects what changed). The editor applies edits live, so a command is recorded *after* the change. For a dragged slider, the Inspector remembers the value from when the widget became active and records one command when it's released, so a two-second drag is one undo step. Gizmo drags work the same way using `ImGuizmo::IsUsing()`. Adding and deleting lights are `FunctionCommand`s. Commands refer to objects by index, which stays valid because every change to the lists goes through the stack. Nothing is recorded in play mode, since Stop restores the scene anyway.
+**Undo/redo** ([core/UndoStack.h](../engine/include/adventure/core/UndoStack.h)) uses the command pattern: each edit is a `Command` that can undo and redo itself. The editor applies edits live, so a command is recorded *after* the change. An entity's before and after are stored as text from `entityToJson()` and entities are found by their stable ID, so one kind of command covers every field of every component, and a deleted entity comes back with its children and the same ID. An Inspector edit opens at the first real change and is recorded when the widget is let go (`EditSession`), so a two-second drag is one undo step. Selection changes apply at the start of the next frame, so a value being typed still reaches the entity it was typed for. Shortcuts are ignored mid-drag. Nothing is recorded in play mode, since Stop restores the scene. The stack also remembers where the file was last saved, which is how the editor knows about unsaved changes, including after undoing back to the saved state.
 
-**Picking** ([render/PickingPass.h](../engine/include/adventure/render/PickingPass.h)): a click draws the scene again with each object's ID (`DrawItem::id`, index + 1) into an R32_UINT image, with the same depth test and culling as the real pass, so exactly what's visible is what gets picked. The image is **1x1**: the viewport is shifted so the clicked pixel lands on it. That means no full-size ID buffer and nothing to resize, and the pass only runs on frames with a click. The pixel is copied into a host-readable buffer and read `kFramesInFlight` frames later, when that frame slot's fence has been waited on anyway, so there's no stall. Light icons are picked in 2D instead (they're an overlay, not geometry).
+**Picking** ([render/PickingPass.h](../engine/include/adventure/render/PickingPass.h)): a click draws the scene again with each object's ID (`DrawItem::id`) into an R32_UINT image, with the same depth test and culling as the real pass, so exactly what's visible is what gets picked. The image is **1x1**: the viewport is shifted so the clicked pixel lands on it. That means no full-size ID buffer and nothing to resize, and the pass only runs on frames with a click. The pixel is copied into a host-readable buffer and read `kFramesInFlight` frames later, when that frame slot's fence has been waited on anyway, so there's no stall. Static entities draw ID 0: they select nothing but still hide what's behind them. Light and camera icons are picked in 2D instead (they're an overlay, not geometry).
 
-**Gizmos** come from ImGuizmo. It needs OpenGL-style clip space, so it gets the projection without the Vulkan Y flip. It returns a matrix, and only the part the current mode changes is written back: `SceneObject::eulerFromRotation` turns the rotation back into the Inspector's Y·X·Z Euler angles. Lights get a matrix that rotates "straight down" onto their direction, so rotating it aims the light.
+**Gizmos** come from ImGuizmo. It needs OpenGL-style clip space, so it gets the projection without the Vulkan Y flip. It returns a world matrix, which is taken back into the parent's space, and only the part the current mode changes is written: moving never adds rounding noise to the rotation.
 
 **Settings.** `ProjectSettings` is `<project>/project.ini`, shared and committed; the runtime reads it too. `Preferences` holds personal settings in the user's preference folder. Both use the small `IniFile` reader/writer, where a missing or broken value just means the default.
 
@@ -161,7 +179,7 @@ The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, 
 
 2D lives next to the 3D path and shares the frame, the bindless texture array design and the offscreen target. A 2D layer owns an `ae::Renderer2D`: its own `BindlessTextures`, a nearest sampler (pixel art), a linear one (text), and a `SpriteBatch`.
 
-**SpriteBatch.** Each `Sprite` (position, size, rotation, UV rectangle, color, bindless texture index, draw order) becomes one 64-byte instance. There is no vertex buffer: the vertex shader builds the quad's 6 corners from `gl_VertexIndex` and reads the sprite from a per-instance vertex binding, and the fragment shader picks its texture with `nonuniformEXT(index)`. Sprites are grouped by `begin(viewProjection)`, usually one group for the world camera and one for the HUD, and each group is **one draw call** whatever its size or textures. Within a group, sprites are stable-sorted by `order`, so a game can sort characters by their feet's y without worrying about the order it drew them in. The CPU half (`SpriteList`) has no Vulkan in it and is unit-tested.
+**SpriteBatch.** Each `Sprite` (position, size, rotation, UV rectangle, color, bindless texture index, draw order) becomes one 80-byte instance. There is no vertex buffer: the vertex shader builds the quad's 6 corners from `gl_VertexIndex` and reads the sprite from a per-instance vertex binding, and the fragment shader picks its texture with `nonuniformEXT(index)`. Sprites are grouped by `begin(viewProjection)`, usually one group for the world camera and one for the HUD, and each group is **one draw call** whatever its size or textures. Within a group, sprites are stable-sorted by `order`, so a game can sort characters by their feet's y without worrying about the order it drew them in. The CPU half (`SpriteList`) has no Vulkan in it and is unit-tested.
 
 **Color.** 2D art is loaded as UNORM, not sRGB, and written to the UNORM target unchanged, so on-screen pixels are exactly the image's pixels. The 3D path lights in linear space and encodes to sRGB itself.
 
@@ -179,8 +197,8 @@ The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, 
 
 `tests/` builds two programs, both run by `ctest`:
 
-- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights, light outlines, the deletion queue, settings files, undo/redo, editor camera controls and gizmo rotation maths, and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
-- **`render.golden_scene`** and **`render.golden_gem_arena`** (label `gpu`): render the 3D demo (30 frames) and Gem Arena (240 frames) headless and compare them with [`tests/golden/`](../tests/golden/) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so each allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
+- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights, light outlines, the deletion queue, settings files, undo/redo, editor camera controls and gizmo rotation maths, scenes (the tree, reflection, files, refusing bad input), and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
+- **`render.golden_scene`**, **`render.golden_components`** and **`render.golden_gem_arena`** (label `gpu`): render the Sandbox's two scenes (30 and 60 frames) and Gem Arena (240 frames) headless and compare them with [`tests/golden/`](../tests/golden/) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so each allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
 
 CI runs everything on Linux, with lavapipe as the GPU, and the unit tests on Windows.
 
