@@ -37,7 +37,11 @@
         },
         "MeshRenderer": {
           "mesh": "Plane",
-          "texture": "textures/grid.png",
+          "model": "",
+          "texture": {
+            "id": "00000000a55e7003",
+            "path": "textures/grid.png"
+          },
           "tint": [1.0, 1.0, 1.0, 1.0],
           "tiling": [30.0, 30.0]
         }
@@ -54,7 +58,11 @@
         },
         "MeshRenderer": {
           "mesh": "Cube",
-          "texture": "textures/crate.png",
+          "model": "",
+          "texture": {
+            "id": "00000000a55e7001",
+            "path": "textures/crate.png"
+          },
           "tint": [1.0, 1.0, 1.0, 1.0],
           "tiling": [1.0, 1.0]
         },
@@ -74,7 +82,11 @@
         },
         "MeshRenderer": {
           "mesh": "Cube",
-          "texture": "textures/crate_bc1.ktx2",
+          "model": "",
+          "texture": {
+            "id": "00000000a55e7002",
+            "path": "textures/crate_bc1.ktx2"
+          },
           "tint": [1.0, 1.0, 1.0, 1.0],
           "tiling": [1.0, 1.0]
         },
@@ -94,7 +106,11 @@
         },
         "MeshRenderer": {
           "mesh": "Cube",
-          "texture": "textures/crate.png",
+          "model": "",
+          "texture": {
+            "id": "00000000a55e7001",
+            "path": "textures/crate.png"
+          },
           "tint": [0.7, 0.85, 1.0, 1.0],
           "tiling": [1.0, 1.0]
         },

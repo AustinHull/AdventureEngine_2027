@@ -15,7 +15,8 @@ add_executable(ae_tests
     test_light_outline.cpp
     test_2d.cpp
     test_editor_foundations.cpp
-    test_scene.cpp)
+    test_scene.cpp
+    test_assets.cpp)
 target_link_libraries(ae_tests PRIVATE Adventure::Engine doctest::doctest)
 # Some tests read the sample projects' assets (fonts, atlases).
 target_compile_definitions(ae_tests PRIVATE AE_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/samples")
@@ -48,6 +49,8 @@ if(AE_BUILD_RUNTIME)
     ae_add_golden_test(scene "--frames|30")
     # Parenting, per-axis scale, tiling and sprites (behind, in front, tilted, see-through).
     ae_add_golden_test(components "--scene|scenes/components.scene.json|--frames|60")
+    # An imported glTF model: its own texture, tinted, and with another texture.
+    ae_add_golden_test(models "--scene|scenes/models.scene.json|--frames|20")
     # 4 seconds of the title screen's attract mode: tiles, sprites, sorting,
     # particles and MSDF text all in one picture.
     ae_add_golden_test(gem_arena "--game|gem-arena|--frames|240")

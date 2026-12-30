@@ -60,11 +60,15 @@ const FieldInfo kTransform[] = {
 
 // --- Mesh Renderer ---
 
-constexpr const char* kMeshes[] = {"Cube", "Plane"};
+constexpr const char* kMeshes[] = {"Cube", "Plane", "Model"};
 const FieldInfo kMeshRenderer[] = {
     {.key = "mesh", .label = "Mesh", .type = FieldType::Enum, .get = nullptr, .options = kMeshes,
      .getEnum = getEnum<&MeshRendererComponent::mesh>, .setEnum = setEnum<&MeshRendererComponent::mesh>},
-    {.key = "texture", .label = "Texture", .type = FieldType::Texture, .get = ptr<&MeshRendererComponent::texture>},
+    {.key = "model", .label = "Model", .type = FieldType::Asset, .get = ptr<&MeshRendererComponent::model>,
+     .asset = AssetType::Model,
+     .visible = [](const void* c) { return static_cast<const MeshRendererComponent*>(c)->mesh == MeshShape::Model; }},
+    {.key = "texture", .label = "Texture", .type = FieldType::Asset, .get = ptr<&MeshRendererComponent::texture>,
+     .tooltip = "Used instead of a model's own textures. None: keep them (plain white for Cube and Plane)."},
     {.key = "tint", .label = "Tint", .type = FieldType::Color4, .get = ptr<&MeshRendererComponent::tint>},
     {.key = "tiling", .label = "Tiling", .type = FieldType::Vec2, .get = ptr<&MeshRendererComponent::tiling>,
      .format = "%.2f", .tooltip = "How many times the texture repeats across the mesh"},
@@ -73,7 +77,7 @@ const FieldInfo kMeshRenderer[] = {
 // --- Sprite Renderer ---
 
 const FieldInfo kSpriteRenderer[] = {
-    {.key = "texture", .label = "Texture", .type = FieldType::Texture, .get = ptr<&SpriteRendererComponent::texture>},
+    {.key = "texture", .label = "Texture", .type = FieldType::Asset, .get = ptr<&SpriteRendererComponent::texture>},
     {.key = "color", .label = "Color", .type = FieldType::Color4, .get = ptr<&SpriteRendererComponent::color>},
     {.key = "size", .label = "Size", .type = FieldType::Vec2, .get = ptr<&SpriteRendererComponent::size>,
      .speed = 0.01f, .min = 0.001f, .max = 10000.0f, .format = "%.2f"},

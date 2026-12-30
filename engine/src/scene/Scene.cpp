@@ -1,5 +1,7 @@
 #include "adventure/scene/Scene.h"
 
+#include "adventure/assets/AssetDatabase.h"
+#include "adventure/scene/ComponentRegistry.h"
 #include "adventure/scene/FlyCamera.h"
 
 #include <glm/geometric.hpp>
@@ -171,6 +173,23 @@ SceneCamera SceneCamera::fromEntity(const Scene& scene, Entity entity, float asp
 
 SceneCamera SceneCamera::fromFlyCamera(const FlyCamera& camera, float aspect) {
     return {camera.view(), camera.projection(aspect), camera.position};
+}
+
+void updateAssetRefs(Scene& scene, const AssetDatabase& assets) {
+    scene.forEach([&](Entity entity) {
+        for (const ComponentInfo& type : componentRegistry()) {
+            void* component = type.get(scene.registry(), entity);
+            for (const FieldInfo& field : type.fields) {
+                if (component == nullptr || field.type != FieldType::Asset) {
+                    continue;
+                }
+                AssetRef& ref = *static_cast<AssetRef*>(field.get(component));
+                if (const Asset* asset = assets.find(ref)) {
+                    ref = AssetRef(asset->id, asset->path);
+                }
+            }
+        }
+    });
 }
 
 Scene makeDefaultScene() {

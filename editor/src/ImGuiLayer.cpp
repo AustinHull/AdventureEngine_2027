@@ -101,7 +101,7 @@ bool ImGuiLayer::init(VulkanContext& ctx, Window& window, Swapchain& swapchain, 
     info.Device = ctx.device;
     info.QueueFamily = ctx.graphicsQueueFamily;
     info.Queue = ctx.graphicsQueue;
-    info.DescriptorPoolSize = 64;  // let the backend own a pool for fonts + viewport textures
+    info.DescriptorPoolSize = 2048;  // the backend's own pool: fonts, the viewport, asset previews
     info.MinImageCount = 2;
     info.ImageCount = static_cast<uint32_t>(swapchain.images.size());
     info.UseDynamicRendering = true;

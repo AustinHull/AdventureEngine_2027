@@ -2,6 +2,7 @@
 
 #include "adventure/core/Log.h"
 #include "adventure/core/Profile.h"
+#include "adventure/render/Ktx2.h"
 #include "adventure/render/RenderTarget.h"
 #include "adventure/render/VulkanContext.h"
 
@@ -32,9 +33,9 @@ SceneRenderer::~SceneRenderer() {
     destroy();
 }
 
-bool SceneRenderer::init(VulkanContext& ctx, const std::filesystem::path& assetsDir) {
+bool SceneRenderer::init(VulkanContext& ctx, AssetDatabase& assets) {
     m_ctx = &ctx;
-    m_assetsDir = assetsDir;
+    m_assets = &assets;
     if (!m_meshPass.init(ctx) || !m_sprites.init(ctx, m_meshPass.bindless())) {
         return false;
     }
@@ -63,6 +64,7 @@ void SceneRenderer::destroy() {
         }
     }
     m_textures.clear();
+    m_models.clear();
     m_white.destroy();
     m_missing.destroy();
     m_cube = {};
@@ -77,45 +79,141 @@ void SceneRenderer::destroy() {
     m_ctx = nullptr;
 }
 
-void SceneRenderer::reloadShadersIfChanged(DeletionQueue& deletions) {
+void SceneRenderer::update(DeletionQueue& deletions) {
     m_meshPass.reloadShadersIfChanged(deletions);
     m_sprites.reloadShadersIfChanged(deletions);
+
+    // Drop what came from an older import. It's loaded again when it's next
+    // drawn, in this same frame.
+    for (auto it = m_textures.begin(); it != m_textures.end();) {
+        CachedTexture& cached = it->second;
+        const Asset* asset = m_assets->find(cached.asset);
+        if (asset != nullptr && asset->version == cached.version) {
+            ++it;
+            continue;
+        }
+        if (cached.texture != nullptr) {
+            std::shared_ptr<Texture> old = std::move(cached.texture);
+            deletions.push([this, old, index = cached.index] {
+                m_meshPass.removeTexture(index);
+                old->destroy();
+            });
+        }
+        it = m_textures.erase(it);
+    }
+    for (auto it = m_models.begin(); it != m_models.end();) {
+        const Asset* asset = m_assets->find(it->first);
+        if (asset != nullptr && asset->version == it->second.version) {
+            ++it;
+            continue;
+        }
+        deletions.push([old = std::make_shared<GpuMesh>(std::move(it->second.mesh))] { *old = {}; });
+        it = m_models.erase(it);
+    }
 }
 
-uint32_t SceneRenderer::texture(const std::string& path, Use use) {
-    if (path.empty()) {
+uint32_t SceneRenderer::texture(const AssetRef& ref, Use use) {
+    if (ref.empty()) {
         return m_whiteIndex;
     }
-    // Meshes light in linear space, so their textures load as sRGB; sprites
-    // are drawn exactly as painted (see sprite.frag). One image can need both.
-    const std::string key = std::to_string(static_cast<int>(use)) + path;
+    const Asset* known = m_assets->find(ref);
+    if (known == nullptr || known->type != AssetType::Texture) {
+        return m_missingIndex;
+    }
+    const Asset* asset = m_assets->request(known->id);
+    if (asset == nullptr) {
+        return known->state == Asset::State::Failed ? m_missingIndex : m_whiteIndex;
+    }
+    return loadTexture(std::to_string(asset->id) + "/" + std::to_string(static_cast<int>(use)), asset->id,
+                       asset->version, asset->artifact, use);
+}
+
+uint32_t SceneRenderer::loadTexture(const std::string& key, uint64_t asset, int version,
+                                    const std::filesystem::path& file, Use use) {
     if (const auto it = m_textures.find(key); it != m_textures.end()) {
         return it->second.index;
     }
     CachedTexture cached;
-    cached.texture = std::make_unique<Texture>();
-    const bool mesh = use == Use::Mesh;
-    if (cached.texture->loadFromFile(*m_ctx, m_assetsDir / path, /*srgb=*/mesh, /*mipmaps=*/use != Use::PixelSprite)) {
-        const VkSampler sampler = mesh ? VK_NULL_HANDLE : use == Use::Sprite ? m_smoothSampler : m_pixelSampler;
-        cached.index = m_meshPass.bindless().add(*cached.texture, sampler);
+    cached.asset = asset;
+    cached.version = version;
+    cached.file = file;
+    cached.index = m_missingIndex;
+    ktx2::Image image;
+    std::string error;
+    if (!ktx2::load(file, image, error, m_ctx->supportsBC)) {
+        log::error("Could not load texture {}: {}", file.filename().string(), error);
     } else {
-        // Remember the failure, so it's reported once, not every frame.
-        cached.texture.reset();
-        cached.index = m_missingIndex;
+        // Meshes light in linear space, so they read textures as sRGB; sprites
+        // are drawn exactly as painted (see sprite.frag). Same data either way.
+        const bool mesh = use == Use::Mesh;
+        image.format = ktx2::withSrgb(image.format, mesh);
+        cached.texture = std::make_unique<Texture>();
+        if (cached.texture->createFromKtx2(*m_ctx, image)) {
+            const VkSampler sampler = mesh ? VK_NULL_HANDLE : use == Use::Sprite ? m_smoothSampler : m_pixelSampler;
+            cached.index = m_meshPass.bindless().add(*cached.texture, sampler);
+        } else {
+            cached.texture.reset();
+        }
     }
+    // A failure is remembered too, so it's reported once, not every frame.
     return m_textures.emplace(key, std::move(cached)).first->second.index;
 }
 
-glm::vec3 SceneRenderer::localHalfExtents(const Scene& scene, Entity entity) {
+const SceneRenderer::CachedModel* SceneRenderer::model(const AssetRef& ref) {
+    const Asset* known = m_assets->find(ref);
+    const Asset* asset = known != nullptr && known->type == AssetType::Model ? m_assets->request(known->id) : nullptr;
+    if (asset == nullptr) {
+        return nullptr;
+    }
+    if (const auto it = m_models.find(asset->id); it != m_models.end()) {
+        return it->second.mesh.indexCount > 0 ? &it->second : nullptr;
+    }
+    CachedModel& cached = m_models[asset->id];
+    cached.version = asset->version;
+    cached.artifact = asset->artifact;
+    std::string error;
+    if (!cached.data.load(asset->artifact, error)) {
+        log::error("Could not load model {}: {}", asset->path, error);
+        return nullptr;
+    }
+    cached.mesh = GpuMesh::upload(*m_ctx, cached.data.mesh);
+    cached.data.mesh = {};  // it's on the GPU now
+    return &cached;
+}
+
+uint32_t SceneRenderer::submeshTexture(const AssetRef& ref, const CachedModel& model, const Submesh& submesh) {
+    if (!submesh.texture.empty()) {
+        return texture(AssetRef(submesh.texture), Use::Mesh);
+    }
+    if (submesh.embedded < 0) {
+        return m_whiteIndex;
+    }
+    const uint64_t id = m_assets->find(ref)->id;
+    auto file = model.artifact;
+    file += "." + std::to_string(submesh.embedded);
+    return loadTexture(std::to_string(id) + "/in/" + std::to_string(submesh.embedded), id, model.version, file, Use::Mesh);
+}
+
+SceneRenderer::Box SceneRenderer::localBounds(const Scene& scene, Entity entity) const {
     const entt::registry& r = scene.registry();
-    glm::vec3 half(0.0f);
+    Box box;
     if (const auto* mesh = r.try_get<MeshRendererComponent>(entity)) {
-        half = mesh->mesh == MeshShape::Cube ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.0f, 0.5f);
+        if (mesh->mesh == MeshShape::Model) {
+            const Asset* asset = m_assets->find(mesh->model);
+            const auto it = asset != nullptr ? m_models.find(asset->id) : m_models.end();
+            if (it != m_models.end()) {
+                box = {it->second.data.min, it->second.data.max};
+            }
+        } else {
+            const glm::vec3 half = mesh->mesh == MeshShape::Cube ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.0f, 0.5f);
+            box = {-half, half};
+        }
     }
     if (const auto* sprite = r.try_get<SpriteRendererComponent>(entity)) {
-        half = glm::max(half, glm::vec3(sprite->size * 0.5f, 0.0f));
+        const glm::vec3 half(sprite->size * 0.5f, 0.0f);
+        box = {glm::min(box.min, -half), glm::max(box.max, half)};
     }
-    return half;
+    return box;
 }
 
 void SceneRenderer::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const Scene& scene,
@@ -139,16 +237,29 @@ void SceneRenderer::record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarge
             m_lights.push_back(light->toLight(world));
         }
         if (mesh != nullptr) {
-            const DrawItem item{
+            DrawItem item{
                 .mesh = mesh->mesh == MeshShape::Cube ? &m_cube : &m_plane,
-                .texture = texture(mesh->texture, Use::Mesh),
                 .model = world,
                 .tint = mesh->tint,
                 .tiling = mesh->tiling,
                 .id = id,
             };
-            m_drawItems.push_back(item);
-            m_pickItems.push_back(item);
+            if (mesh->mesh != MeshShape::Model) {
+                item.texture = texture(mesh->texture, Use::Mesh);
+                m_drawItems.push_back(item);
+                m_pickItems.push_back(item);
+            } else if (const CachedModel* m = model(mesh->model); m != nullptr) {
+                item.mesh = &m->mesh;
+                m_pickItems.push_back(item);  // all of it at once
+                for (const Submesh& part : m->data.submeshes) {
+                    item.firstIndex = part.firstIndex;
+                    item.indexCount = part.indexCount;
+                    item.tint = mesh->tint * part.color;
+                    item.texture = mesh->texture.empty() ? submeshTexture(mesh->model, *m, part)
+                                                         : texture(mesh->texture, Use::Mesh);
+                    m_drawItems.push_back(item);
+                }
+            }
         }
         if (sprite != nullptr) {
             m_worldSprites.push_back(WorldSprite{

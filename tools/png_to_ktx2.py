@@ -9,8 +9,11 @@
   --linear  store as UNORM instead of sRGB (for normal maps, masks, data)
 
 Needs Pillow (pip install pillow). The engine's KTX2 reader (engine/src/render/
-Ktx2.cpp) loads these files. Khronos' official `toktx` tool also works, as long
-as you don't use its Basis (--encode) or zstd (--zcmp) options.
+Ktx2.cpp) loads these files. Khronos' `toktx` tool works too,
+including its Basis (--encode) and zstd (--zcmp) options.
+
+You rarely need this: the editor imports PNG files to KTX2 by itself. It's for
+making a .ktx2 by hand, which the engine then uses exactly as it is.
 
 The BC1 encoder here is deliberately simple (bounding-box endpoints per 4x4
 block). It's fine for learning and prototypes; use a production encoder

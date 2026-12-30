@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace ae::editor {
 namespace {
@@ -52,6 +53,17 @@ struct Projector {
 
 Projector makeProjector(const FlyCamera& camera, const ImVec2& min, const ImVec2& size) {
     return Projector{camera.projection(size.x / size.y) * camera.view(), camera.nearPlane, min, size};
+}
+
+// Where the mouse points on the ground (y = 0), or a few units ahead if it
+// points at the sky or somewhere far away.
+glm::vec3 pointUnderMouse(const FlyCamera& camera, const ImVec2& min, const ImVec2& size) {
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const glm::vec4 ndc((mouse.x - min.x) / size.x * 2.0f - 1.0f, (mouse.y - min.y) / size.y * 2.0f - 1.0f, 0.5f, 1.0f);
+    const glm::vec4 world = glm::inverse(camera.projection(size.x / size.y) * camera.view()) * ndc;
+    const glm::vec3 ray = glm::normalize(glm::vec3(world) / world.w - camera.position);
+    const float distance = ray.y < -1e-4f ? -camera.position.y / ray.y : -1.0f;
+    return camera.position + ray * (distance > 0.0f && distance < 60.0f ? distance : 6.0f);
 }
 
 const char* operationName(ImGuizmo::OPERATION op) {
@@ -129,12 +141,13 @@ void EditorLayer::focusSelection() {
         return;
     }
     const glm::mat4 world = m_scene.worldMatrix(entity);
-    const glm::vec3 center(world[3]);
-    const glm::vec3 half = SceneRenderer::localHalfExtents(m_scene, entity);
+    const SceneRenderer::Box box = m_renderer.localBounds(m_scene, entity);
+    const glm::vec3 center(world * glm::vec4((box.min + box.max) * 0.5f, 1.0f));
+    const glm::vec3 half = (box.max - box.min) * 0.5f;
     // The sphere around its box: half the diagonal. Lights, cameras and empty
     // entities have no size, so give them some.
     float radius = 1.5f;
-    if (half != glm::vec3(0.0f)) {
+    if (!box.empty()) {
         radius = std::max(0.25f, glm::length(glm::vec3(glm::length(glm::vec3(world[0])) * half.x,
                                                        glm::length(glm::vec3(world[1])) * half.y,
                                                        glm::length(glm::vec3(world[2])) * half.z)));
@@ -231,6 +244,14 @@ void EditorLayer::drawViewport() {
             m_viewportFocused = ImGui::IsWindowFocused();
             const ImVec2 imageMin = ImGui::GetItemRectMin();
             const ImVec2 imageSize = ImGui::GetItemRectSize();
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                    uint64_t id = 0;
+                    std::memcpy(&id, payload->Data, sizeof(id));
+                    addAssetToScene(id, pointUnderMouse(m_camera, imageMin, imageSize));
+                }
+                ImGui::EndDragDropTarget();
+            }
 
             drawSelectionBox(imageMin, imageSize);
             m_iconHovered = false;
@@ -311,15 +332,16 @@ void EditorLayer::drawSelectionBox(const ImVec2& imageMin, const ImVec2& imageSi
     if (entity == kNoEntity) {
         return;
     }
-    const glm::vec3 h = SceneRenderer::localHalfExtents(m_scene, entity);
-    if (h == glm::vec3(0.0f)) {
+    const SceneRenderer::Box box = m_renderer.localBounds(m_scene, entity);
+    if (box.empty()) {
         return;  // draws nothing itself; its icon or gizmo marks it
     }
     const Projector proj = makeProjector(m_camera, imageMin, imageSize);
     const glm::mat4 model = m_scene.worldMatrix(entity);
     std::array<glm::vec3, 8> c;
     for (int i = 0; i < 8; ++i) {
-        const glm::vec3 local((i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z);
+        const glm::vec3 local((i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y,
+                              (i & 4) ? box.max.z : box.min.z);
         c[static_cast<size_t>(i)] = glm::vec3(model * glm::vec4(local, 1.0f));
     }
     ImDrawList* draw = ImGui::GetWindowDrawList();

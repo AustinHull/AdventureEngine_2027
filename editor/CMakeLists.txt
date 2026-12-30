@@ -5,6 +5,9 @@ add_executable(AdventureEditor
     src/Preferences.cpp
     src/ImGuiLayer.cpp
     src/ContentBrowser.cpp
+    src/EditorAssets.cpp
+    src/Thumbnails.cpp
+    src/AudioPreview.cpp
     src/ShaderRebuilder.cpp)
 
 target_link_libraries(AdventureEditor PRIVATE Adventure::Engine ae_imgui)

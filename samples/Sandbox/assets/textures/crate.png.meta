@@ -1,0 +1,8 @@
+[asset]
+id = 00000000a55e7001
+
+[texture]
+compress = true
+mipmaps = true
+color = true
+max_size = 0

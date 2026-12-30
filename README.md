@@ -9,16 +9,17 @@ It ships as two programs on one engine:
 | **AdventureEditor** | The developer kit: a docked GUI where you import assets, edit scenes, tweak properties, and preview and play your game in a live viewport. |
 | **AdventureRuntime** | The player: runs a game without the editor. It also has a headless mode for CI and automated tests. |
 
-> **Status: milestones 1–6 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
+> **Status: milestones 1–7 of 11 complete.** See [docs/ROADMAP.md](docs/ROADMAP.md) for what's next.
 
-![AdventureEditor: the components sample scene, with a child entity selected, the entity tree on the left and its components on the right](docs/images/editor.png)
+![AdventureEditor: the models sample scene with an imported rocket selected, its components on the right and texture previews in the Content Browser](docs/images/editor.png)
 
 ## What works today
 
 **Renderer**
 - Lit, textured, depth-tested meshes drawn into an offscreen target, using Vulkan 1.3 dynamic rendering
 - Bindless textures: every texture lives in one descriptor array, picked per draw by index
-- PNG/JPG textures with generated mipmaps, and block-compressed KTX2 textures (BC1–7)
+- KTX2 textures: BC1–7, Basis Universal and zstd
+- glTF models with their colors and textures
 - Directional, point and spot lights, up to 16 per scene
 - Shader hot-reload, and a per-frame deletion queue so resizing and reloading never stall the GPU
 
@@ -32,13 +33,19 @@ It ships as two programs on one engine:
 - Preferences (camera, snapping, theme, UI scale) saved per user; project settings in each project's `project.ini`
 - Clickable icons that show each light's position, direction, range and cone
 - Scene Hierarchy, plus an Inspector for object transforms, tint and textures, and for every light setting (type, color, intensity, range, cone angles)
-- Content Browser with drag-and-drop import (double-click an image to apply it to the selected object), plus a Console and Stats
+- Content Browser with previews: import by drag and drop, rename, delete, and drag assets into the Viewport or onto a field in the Inspector. Plus a Console and Stats
 - Play / Pause / Stop: Stop restores the scene as it was before Play
 
 **Scenes**
 - Entities and components (EnTT): Transform, Mesh Renderer, Sprite Renderer, Camera, Light and Spin, in a parent/child tree
 - Scenes are readable JSON files in the project's `assets/scenes/`, edited in the editor and played by the runtime
 - One table describes every component's fields; the Inspector, scene files, undo and play mode all work from it, so adding a component is one struct and one table entry
+
+**Assets**
+- Drop in PNG, JPG, TGA, BMP or KTX2 images, glTF/GLB models, and WAV, MP3, FLAC or OGG sounds. They're imported in the background into compressed, GPU-ready files
+- Edit a file in any other program and the editor shows the change within a second or two
+- Every asset has a permanent ID, so renaming or moving one doesn't break scenes
+- Import settings per asset: compression, mipmaps, size limit, model scale. (Sounds can be previewed in the editor, but games can't play them yet.)
 
 **2D**
 - A sprite batcher: tens of thousands of sprites in one draw call, sorted by draw order, any mix of textures (20,000 sprites take 1.4 ms a frame in a release build on a GTX 1650)
@@ -52,7 +59,7 @@ It ships as two programs on one engine:
 **Engine structure**
 - Programs are built from layers pushed onto one `Application`; gameplay runs on a fixed 60 Hz timestep
 - Keyboard, mouse and gamepad input with held / pressed / released queries
-- Unit tests and golden-image render tests (the 3D scene and Gem Arena), run by `ctest` and in CI on Linux and Windows
+- Unit tests and golden-image render tests (the 3D scenes and Gem Arena), run by `ctest` and in CI on Linux and Windows
 - Optional Tracy profiling (`-DAE_PROFILING=ON`)
 
 ## Controls
@@ -70,6 +77,8 @@ It ships as two programs on one engine:
 | Editor Hierarchy | Add Entity, right-click, drag | Create; add a child, duplicate or delete; reparent or reorder |
 | Editor | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New, open, save, save as |
 | Editor | Ctrl+D | Duplicate the selection |
+| Editor Content Browser | Click, double-click | Show in the Inspector; use it (open a scene, add a model, apply a texture, play a sound) |
+| Editor Content Browser | Drag, right-click | Add to the Viewport or an Inspector field; rename, import again or delete |
 | Runtime | F12 / Esc | Save `screenshot.png` / quit |
 | Gem Arena | W A S D, arrow keys, left stick or D-pad | Move |
 | Gem Arena | Enter, Space, (A) or Start | Start / play again |
@@ -115,6 +124,7 @@ Headless smoke test (no window needed):
 
 ```
 engine/      Engine core library (Adventure::Engine)
+  include/adventure/assets     Asset database and importers
   include/adventure/core       Application, layers, input, fixed timestep, logging, profiling
   include/adventure/platform   Window (SDL3)
   include/adventure/render     Vulkan context, swapchain, textures, lights, 3D and sprite passes, atlases, fonts
@@ -126,7 +136,7 @@ samples/     Sample projects: Sandbox (3D scenes) and GemArena (2D game, its sou
 cmake/       Build helpers (dependencies, shaders, warnings)
 tests/       Unit tests (doctest), image diff tool, golden images
 tools/       Asset tools: png_to_ktx2.py (PNG to KTX2), bake_font.py (MSDF fonts),
-             make_gem_arena_art.py (Gem Arena's sprites), font-baker/ (builds msdf-atlas-gen)
+             make_gem_arena_art.py and make_sandbox_assets.py (the samples' art), font-baker/ (builds msdf-atlas-gen)
 docs/        Architecture, roadmap, build guide, Vulkan notes
 ```
 
@@ -153,6 +163,9 @@ docs/        Architecture, roadmap, build guide, Vulkan notes
 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) ·
 [EnTT](https://github.com/skypjack/entt) ·
 [nlohmann/json](https://github.com/nlohmann/json) ·
+[Basis Universal](https://github.com/BinomialLLC/basis_universal) (with [zstd](https://github.com/facebook/zstd)) ·
+[cgltf](https://github.com/jkuhlmann/cgltf) ·
+[dr_libs](https://github.com/mackron/dr_libs) ·
 [Tracy](https://github.com/wolfpld/tracy) ·
 [msdf-atlas-gen](https://github.com/Chlumsky/msdf-atlas-gen) and [FreeType](https://freetype.org) (font baking only)
 

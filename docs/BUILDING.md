@@ -31,8 +31,11 @@ You need:
 sudo apt install build-essential cmake ninja-build git pkg-config \
     libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
     libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev libdecor-0-dev \
+    libasound2-dev libpulse-dev \
     vulkan-tools vulkan-validationlayers glslc
 ```
+
+**Sound:** SDL only includes the sound systems whose headers are installed when it's built. Without `libasound2-dev` or `libpulse-dev` everything else works, but the editor can't play audio previews. If you install them later, delete `build/<preset>` and build again.
 
 On other distributions, install the same X11/Wayland development headers SDL3 needs, plus your distro's Vulkan validation layers. You can also use the LunarG SDK tarball from <https://vulkan.lunarg.com/sdk/home#linux> (run `source setup-env.sh` before configuring).
 
@@ -88,6 +91,7 @@ The golden-image tests render a sample and compare it with an image in `tests/go
 ```bash
 VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --frames 30 --screenshot tests/golden/scene.png
 VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --scene scenes/components.scene.json --frames 60 --screenshot tests/golden/components.png
+VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --scene scenes/models.scene.json --frames 20 --screenshot tests/golden/models.png
 VK_LOADER_DRIVERS_SELECT='*lvp*' ./build/debug/bin/AdventureRuntime --headless --game gem-arena --frames 240 --screenshot tests/golden/gem_arena.png
 ```
 
@@ -114,6 +118,8 @@ python3 tools/make_gem_arena_art.py
 
 It writes `samples/GemArena/assets/textures/gem_arena.png` and `gem_arena.atlas`. If the picture changes, update the `gem_arena` golden image too.
 
+**The Sandbox's rocket and chime** are generated too: `python3 tools/make_sandbox_assets.py`.
+
 ## Profiling with Tracy
 
 ```bash
@@ -128,10 +134,12 @@ Then run the editor or runtime and connect the **Tracy profiler** to it. Use the
 | File | What | Shared? |
 |---|---|---|
 | `<project>/project.ini` | Project name, startup scene, which game the runtime plays, window size, v-sync, fixed update rate | Yes: commit it with the project |
+| `<asset>.meta` | An asset's ID and import settings | Yes: always commit, move and delete it together with its file |
+| `<project>/.cache/` | Imported assets and previews | No: safe to delete, it's rebuilt when needed |
 | Editor preferences | Camera speed and sensitivity, invert Y, snapping steps, theme, UI scale, undo limit | No: per user, in SDL's preference folder (`~/.local/share/AdventureEngine/AdventureEditor/preferences.ini` on Linux, `%APPDATA%\AdventureEngine\AdventureEditor\` on Windows) |
 | `build/<preset>/bin/editor_layout.ini` | Dear ImGui's panel layout | No: delete it (or View > Reset Layout) to get the default layout back |
 
-Both `.ini` files are plain text and fine to edit by hand; unknown or broken values fall back to the defaults.
+The `.ini` and `.meta` files are plain text and fine to edit by hand; unknown or broken values fall back to the defaults.
 
 On Linux, many desktops (Cinnamon, GNOME, KDE by default) use Alt + drag to move windows, so the editor's Alt + left drag orbit never arrives. Use Shift + middle drag instead, or change the window manager's modifier key.
 

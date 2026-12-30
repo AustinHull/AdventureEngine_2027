@@ -1,10 +1,13 @@
 #pragma once
 
+#include "AudioPreview.h"
 #include "ContentBrowser.h"
 #include "ImGuiLayer.h"
 #include "Preferences.h"
 #include "ShaderRebuilder.h"
+#include "Thumbnails.h"
 
+#include <adventure/assets/AssetDatabase.h>
 #include <adventure/core/Application.h>
 #include <adventure/core/Project.h>
 #include <adventure/core/UndoStack.h>
@@ -33,9 +36,10 @@ enum class PlayState { Editing, Playing, Paused };
 // Application: the scene renders into an offscreen target, shown in a
 // dockable Viewport panel and surrounded by tools.
 //
-// The code is split in two files: EditorLayer.cpp (lifecycle, menus, panels,
+// The code is split in three files: EditorLayer.cpp (lifecycle, menus, panels,
 // undo, scene files) and EditorViewport.cpp (the Viewport: camera controls,
-// gizmos, picking, icons).
+// gizmos, picking, icons) and EditorAssets.cpp (asset Inspector, dropping
+// assets into the scene).
 class EditorLayer final : public Layer {
 public:
     explicit EditorLayer(std::filesystem::path projectDir);
@@ -61,7 +65,6 @@ private:
     void handleEntityDrop(Entity target);
     void drawAddEntityMenu(Entity parent);
     bool drawComponents(Entity entity);  // true if something changed this frame
-    bool drawTextureField(const char* label, std::string& path);
     void drawConsole();
     void drawStats(const FrameContext& frame);
     void drawHistory();
@@ -70,7 +73,16 @@ private:
     void drawSceneDialogs();
 
     void resizeViewportIfNeeded();
-    void openAsset(const std::filesystem::path& path);
+
+    // --- EditorAssets.cpp ---------------------------------------------------
+    bool drawAssetField(const char* label, AssetRef& ref, AssetType type);
+    void drawAssetInspector();
+    void drawAssetDialogs();
+    void openAsset(uint64_t id, const std::filesystem::path& path);
+    // Puts a model or a texture (as a sprite) in the scene.
+    void addAssetToScene(uint64_t id, const glm::vec3& position);
+    int countUses(uint64_t asset) const;  // entities in this scene that refer to it
+
     void setPlayState(PlayState next);
     void applyPreferences();
 
@@ -78,7 +90,10 @@ private:
     // select() takes effect at the start of the next frame, so a value being
     // typed for the old entity is still applied to it. Static scenery can't
     // be selected.
-    void select(uint64_t id) { m_nextSelection = id; }
+    void select(uint64_t id) {
+        m_nextSelection = id;
+        m_selectedAsset = 0;
+    }
     void select(Entity entity) { select(entity == kNoEntity ? 0 : m_scene.info(entity).id); }
     void applySelection();
     Entity selected() const;  // kNoEntity if nothing is
@@ -148,6 +163,9 @@ private:
     std::unique_ptr<RenderTarget> m_viewportTarget = std::make_unique<RenderTarget>();
     VkDescriptorSet m_viewportTexture = VK_NULL_HANDLE;
     VkExtent2D m_requestedViewportExtent{1280, 720};
+    AssetDatabase m_assets;
+    Thumbnails m_thumbnails;
+    AudioPreview m_audio;
     SceneRenderer m_renderer;
     Scene m_scene;
     FlyCamera m_camera;  // the editor's own view, not part of the scene
@@ -161,6 +179,15 @@ private:
     uint64_t m_selection = 0;  // 0 = nothing
     uint64_t m_nextSelection = 0;
     EditSession m_edit;
+    // The asset the Inspector shows instead of the selected entity; 0 = none.
+    uint64_t m_selectedAsset = 0;
+    uint64_t m_settingsAsset = 0;  // whose settings are being edited below
+    ImportSettings m_settings;
+    uint64_t m_dialogAsset = 0;    // being renamed or deleted
+    bool m_openRenameDialog = false;
+    bool m_openDeleteDialog = false;
+    char m_renameBuffer[128] = {};
+    std::string m_dialogError;
     std::string m_gizmoBefore;  // the entity when the current gizmo drag began
     std::function<void()> m_afterUi;  // a change to make once the panels are drawn
     char m_nameBuffer[256] = {};

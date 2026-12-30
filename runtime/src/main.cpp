@@ -62,7 +62,7 @@ public:
         : Layer("Game"),
           m_maxFrames(options.maxFrames),
           m_screenshotPath(options.screenshotPath),
-          m_assetsDir(options.projectDir / "assets"),
+          m_projectDir(options.projectDir),
           m_scenePath(options.scene) {}
 
     bool onAttach() override {
@@ -74,15 +74,18 @@ public:
             return false;
         }
         std::string error;
-        if (!ae::loadScene(m_scene, m_assetsDir / m_scenePath, error)) {
-            ae::log::error("Could not load {}: {}", (m_assetsDir / m_scenePath).string(), error);
+        if (!ae::loadScene(m_scene, m_projectDir / "assets" / m_scenePath, error)) {
+            ae::log::error("Could not load {}: {}", (m_projectDir / "assets" / m_scenePath).string(), error);
             return false;
         }
         if (m_scene.primaryCamera() == ae::kNoEntity) {
             ae::log::warn("The scene has no camera; using a default view");
             m_flying = true;
         }
-        return m_target.create(app().vulkan(), app().outputExtent()) && m_renderer.init(app().vulkan(), m_assetsDir);
+        // Imports happen as things are first drawn, before the frame continues,
+        // so what's on screen never depends on how fast they are.
+        m_assets.open(m_projectDir, {.background = false, .writeMeta = false});
+        return m_target.create(app().vulkan(), app().outputExtent()) && m_renderer.init(app().vulkan(), m_assets);
     }
 
     void onDetach() override {
@@ -123,7 +126,7 @@ public:
             ae::saveRenderTargetPng(app().vulkan(), m_target,
                                     m_screenshotPath.empty() ? "screenshot.png" : m_screenshotPath);
         }
-        m_renderer.reloadShadersIfChanged(app().deferredDeletes());
+        m_renderer.update(app().deferredDeletes());
 
         if (!app().headless()) {
             const bool looking = SDL_GetWindowRelativeMouseMode(app().window()->handle());
@@ -169,13 +172,14 @@ private:
     }
 
     ae::RenderTarget m_target;
+    ae::AssetDatabase m_assets;
     ae::SceneRenderer m_renderer;
     ae::Scene m_scene;
     ae::FlyCamera m_flyCamera;
     bool m_flying = false;
     uint64_t m_maxFrames = 0;
     std::filesystem::path m_screenshotPath;
-    std::filesystem::path m_assetsDir;
+    std::filesystem::path m_projectDir;
     std::string m_scenePath;
 };
 

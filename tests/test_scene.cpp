@@ -42,7 +42,7 @@ Scene makeBusyScene() {
     const Entity a = scene.create("A \"quoted\" [1, 2] name");
     scene.transform(a) = {{0.1f, -2.7f, 1e-7f}, {12.34f, -56.7f, 89.0f}, {1.0f / 3.0f, 2.0f, 3.0f}};
     scene.registry().emplace<MeshRendererComponent>(
-        a, MeshRendererComponent{MeshShape::Plane, "textures/x.png", {0.1f, 0.2f, 0.3f, 0.4f}, {3.0f, 4.0f}});
+        a, MeshRendererComponent{MeshShape::Model, {0xabcdef, "models/m.glb"}, "textures/x.png", {0.1f, 0.2f, 0.3f, 0.4f}, {3.0f, 4.0f}});
     const Entity b = scene.create("B", a);
     scene.registry().emplace<SpriteRendererComponent>(
         b, SpriteRendererComponent{"y.png", {1, 0, 0, 0.5f}, {2.0f, 0.5f}, -3, true});
@@ -231,7 +231,7 @@ TEST_CASE("A scene survives saving and loading exactly") {
 }
 
 TEST_CASE("The sample scenes load, and saving them again changes nothing") {
-    for (const char* name : {"main", "components"}) {
+    for (const char* name : {"main", "components", "models"}) {
         CAPTURE(name);
         const auto path = std::filesystem::path(AE_SAMPLES_DIR) / "Sandbox/assets/scenes" / (std::string(name) + kSceneExtension);
         Scene scene;

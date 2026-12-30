@@ -1,5 +1,7 @@
 #pragma once
 
+#include "adventure/assets/AssetDatabase.h"
+#include "adventure/assets/Model.h"
 #include "adventure/render/Mesh.h"
 #include "adventure/render/MeshPass.h"
 #include "adventure/render/SpriteBatch.h"
@@ -27,15 +29,18 @@ public:
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
-    // `assetsDir` is what texture paths in components are relative to.
-    bool init(VulkanContext& ctx, const std::filesystem::path& assetsDir);
+    // `assets` provides the textures and models components refer to.
+    bool init(VulkanContext& ctx, AssetDatabase& assets);
     void destroy();
 
-    // Leaves `target` in COLOR_ATTACHMENT_OPTIMAL. Loads textures the first
-    // time they're seen.
+    // Leaves `target` in COLOR_ATTACHMENT_OPTIMAL. Loads textures and models
+    // the first time they're seen; until they're imported, textures are white
+    // and models aren't drawn.
     void record(VkCommandBuffer cmd, uint32_t frameIndex, RenderTarget& target, const Scene& scene,
                 const SceneCamera& camera);
-    void reloadShadersIfChanged(DeletionQueue& deletions);
+    // Call once per frame, before record(): reloads shaders and assets that
+    // have changed. What they replace is destroyed through `deletions`.
+    void update(DeletionQueue& deletions);
 
     // What the last record() drew, as meshes tagged with pickId(), for
     // PickingPass. Static entities are tagged 0: they still hide what's
@@ -46,22 +51,39 @@ public:
 
     size_t drawCalls() const { return m_drawItems.size() + (m_worldSprites.empty() ? 0 : 1); }
     size_t textureCount() const { return m_textures.size(); }
+    size_t modelCount() const { return m_models.size(); }
 
-    // Half the size of what an entity draws, before its transform; zero if it
-    // draws nothing. For selection boxes and framing the camera.
-    static glm::vec3 localHalfExtents(const Scene& scene, Entity entity);
+    // The box around what an entity draws, before its transform. Both corners
+    // are zero if it draws nothing. For selection boxes and framing.
+    struct Box {
+        glm::vec3 min{0.0f};
+        glm::vec3 max{0.0f};
+        bool empty() const { return min == max; }
+    };
+    Box localBounds(const Scene& scene, Entity entity) const;
 
 private:
     enum class Use { Mesh, Sprite, PixelSprite };
-    uint32_t texture(const std::string& path, Use use);
-
     struct CachedTexture {
         std::unique_ptr<Texture> texture;  // null if loading failed
         uint32_t index = 0;
+        uint64_t asset = 0;
+        int version = 0;  // the Asset::version it was loaded from
+        std::filesystem::path file;
     };
+    struct CachedModel {
+        ModelData data;  // without its vertices and indices, once uploaded
+        GpuMesh mesh;
+        int version = 0;
+        std::filesystem::path artifact;
+    };
+    uint32_t texture(const AssetRef& ref, Use use);
+    uint32_t loadTexture(const std::string& key, uint64_t asset, int version, const std::filesystem::path& file, Use use);
+    const CachedModel* model(const AssetRef& ref);
+    uint32_t submeshTexture(const AssetRef& ref, const CachedModel& model, const Submesh& submesh);
 
     VulkanContext* m_ctx = nullptr;
-    std::filesystem::path m_assetsDir;
+    AssetDatabase* m_assets = nullptr;
     MeshPass m_meshPass;
     SpriteBatch m_sprites;
     VkSampler m_smoothSampler = VK_NULL_HANDLE;
@@ -70,6 +92,7 @@ private:
     GpuMesh m_plane;
     GpuMesh m_quad;  // sprites, for picking
     std::unordered_map<std::string, CachedTexture> m_textures;
+    std::unordered_map<uint64_t, CachedModel> m_models;
     Texture m_white;
     Texture m_missing;
     uint32_t m_whiteIndex = 0;

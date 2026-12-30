@@ -97,11 +97,14 @@ This one decision is what makes the editor's live preview, screenshots, CI image
 | `render/FrameManager` | Per-frame command pools, buffers, fences and semaphores |
 | `render/RenderTarget` | Offscreen color image (tracks its own layout) plus a D32 depth buffer |
 | `render/Buffer` | VMA-backed buffers; `createDeviceBuffer()` uploads through a staging buffer |
+| `assets/AssetDatabase` | Finds a project's assets, gives them IDs, imports them, notices changes |
+| `assets/Importers` | Source files to engine files: textures, models, audio, and their previews |
+| `assets/Model`, `assets/AudioClip` | The imported mesh format (`.aemodel`) and decoded sound |
 | `render/Texture` | PNG/JPG via stb_image (blit-generated mipmaps) and KTX2 (mips uploaded as stored); samplers |
 | `render/Mesh` | `Vertex` format, cube/plane generators, `GpuMesh` upload |
 | `render/Descriptors` | Set layout builder, descriptor pool, write helpers |
 | `render/BindlessTextures` | One update-after-bind array holding every texture; slot allocation |
-| `render/Ktx2` | Minimal KTX2 reader (pre-built mips, BCn or uncompressed formats) |
+| `render/Ktx2` | KTX2 reader: BCn, uncompressed, zstd, and Basis Universal (transcoded to BC7, or RGBA8 on GPUs without BC) |
 | `render/DeletionQueue` | Deferred destruction, flushed per frame slot |
 | `render/PipelineBuilder` | Graphics pipeline creation with sensible defaults |
 | `render/MeshPass` | Lit, textured, depth-tested meshes; per-frame UBO; shader hot-reload |
@@ -136,7 +139,7 @@ Shaders live in `shaders/` and compile to `bin/shaders/*.spv` at build time. `Me
 - **vk-bootstrap** handles instance, device and swapchain creation. Read its source once to see what it does for you.
 - **VMA** handles all GPU memory. Always include it through `adventure/render/Vma.h`.
 - **Bindless textures** from the start: draws never rebind descriptor sets, which sets up GPU-driven rendering later.
-- **KTX2** is the shipping texture format (GPU-ready, mips included); PNG/JPG stay supported for quick iteration.
+- **KTX2** is what every imported texture becomes: mips included, and compressed with Basis Universal unless its settings say otherwise.
 - **Everything fetched at pinned versions** ([cmake/Dependencies.cmake](../cmake/Dependencies.cmake)), so builds are reproducible on Windows and Linux.
 - **Shaders** are GLSL, compiled to SPIR-V at build time into `bin/shaders/`. Slang is a natural future upgrade.
 
@@ -145,8 +148,6 @@ Shaders live in `shaders/` and compile to `bin/shaders/*.spv` at build time. `Me
 See [ROADMAP.md](ROADMAP.md). The big upcoming structural pieces:
 
 - **Render graph:** passes declare which resources they read and write; barriers and transient images are derived automatically. It replaces the conservative `transitionImage()` helper.
-- **ECS (EnTT) and scene serialization:** the Hierarchy and Inspector become real, and play mode snapshots and restores the scene.
-- **Asset database:** every asset gets a UUID and a `.meta` sidecar, imports convert to engine formats, and a file watcher triggers hot-reload.
 - **Scripting:** C#, on .NET hosted inside the engine, written in a script editor panel or any other editor. Exceptions in scripts are caught and reported instead of crashing the editor, but scripts aren't sandboxed: .NET has no in-process sandbox.
 
 ## Scenes
@@ -163,9 +164,29 @@ A `Scene` ([scene/Scene.h](../engine/include/adventure/scene/Scene.h)) is a set 
 
 **Play mode** saves the scene to a string on Play and loads it back on Stop. IDs survive, so the selection does too.
 
+## Assets
+
+An **asset** is a texture, model or sound in a project's `assets/` folder. The file you put there is the source and is never changed. The engine loads an **imported** version made from it:
+
+```
+assets/models/rocket.glb          the source (commit it)
+assets/models/rocket.glb.meta     its ID and import settings (commit it)
+.cache/assets/<id>-<hash>.aemodel imported result, its textures and preview (ignored by git)
+```
+
+**IDs.** The `.meta` file holds a random 64-bit ID, made the first time the editor sees the file. Scenes store an `AssetRef`: the ID plus the path. The ID decides, so an asset can be renamed or moved, in the editor or outside it along with its `.meta`, and scenes still find it. The path is there for readable diffs, and for when there's no ID (scenes from before milestone 7, hand-written ones). A copied file with a copied `.meta` gets a new ID; the original keeps its own. A `.meta` that can't be read (a merge conflict, say) is left alone, because replacing it would break every scene using that ID.
+
+**Importing.** The cache file's name includes a hash of the source, its settings and `kImporterVersion`, so "is it up to date?" is just "does that file exist?". Deleting `.cache/` is always safe. In the editor, one background thread imports and also re-reads the folder every 0.7 seconds, and `AssetDatabase::update()` picks up the results on the main thread. The runtime imports on the spot instead and never writes `.meta` files, so a headless render is the same whether or not the cache was warm.
+
+**Hot-reload.** Each finished import raises `Asset::version`. `SceneRenderer` and the editor's previews compare it with the version they loaded and swap the GPU object through the deletion queue. Until a new version is ready, or if it can't be imported, the old one stays on screen.
+
+**Textures** become KTX2 with mipmaps, averaged as light rather than as sRGB bytes. By default they're Basis Universal UASTC with zstd on top, which transcodes to BC7 (a quarter of RGBA8's memory). Turn off *Compress* for pixel art; images under 64 pixels start that way.
+
+**Models** are glTF 2.0. Every node is baked into one mesh, split into `Submesh`es by material (color plus texture), so a model is one entity. Images inside the file are imported with it; images next to it are assets of their own. Animation, skinning, morph targets and the rest of the PBR material are not imported yet, and files that need Draco or meshopt compression are refused with a reason.
+
 ## Editor
 
-The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, undo, scene files) and `EditorViewport.cpp` (camera controls, gizmos, picking, icons).
+The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, undo, scene files), `EditorViewport.cpp` (camera controls, gizmos, picking, icons) and `EditorAssets.cpp` (asset Inspector, asset fields, adding assets to the scene).
 
 **Undo/redo** ([core/UndoStack.h](../engine/include/adventure/core/UndoStack.h)) uses the command pattern: each edit is a `Command` that can undo and redo itself. The editor applies edits live, so a command is recorded *after* the change. An entity's before and after are stored as text from `entityToJson()` and entities are found by their stable ID, so one kind of command covers every field of every component, and a deleted entity comes back with its children and the same ID. An Inspector edit opens at the first real change and is recorded when the widget is let go (`EditSession`), so a two-second drag is one undo step. Selection changes apply at the start of the next frame, so a value being typed still reaches the entity it was typed for. Shortcuts are ignored mid-drag. Nothing is recorded in play mode, since Stop restores the scene. The stack also remembers where the file was last saved, which is how the editor knows about unsaved changes, including after undoing back to the saved state.
 
@@ -197,8 +218,8 @@ The editor's code is split between `EditorLayer.cpp` (lifecycle, menus, panels, 
 
 `tests/` builds two programs, both run by `ctest`:
 
-- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), camera math, meshes, lights, light outlines, the deletion queue, settings files, undo/redo, editor camera controls and gizmo rotation maths, scenes (the tree, reflection, files, refusing bad input), and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
-- **`render.golden_scene`**, **`render.golden_components`** and **`render.golden_gem_arena`** (label `gpu`): render the Sandbox's two scenes (30 and 60 frames) and Gem Arena (240 frames) headless and compare them with [`tests/golden/`](../tests/golden/) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so each allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
+- **`ae_tests`**: unit tests with [doctest](https://github.com/doctest/doctest) for code that needs no GPU: the fixed timestep, input, the layer stack, the KTX2 reader (with handmade valid and broken files), the importers and asset database (on temporary projects), camera math, meshes, lights, light outlines, the deletion queue, settings files, undo/redo, editor camera controls and gizmo rotation maths, scenes (the tree, reflection, files, refusing bad input), and the 2D pieces (2D camera, sprite list, atlas, font layout with the real sample font, tilemap collision). Each `TEST_CASE` is its own ctest entry (label `unit`).
+- **`render.golden_scene`**, **`render.golden_components`**, **`render.golden_models`** and **`render.golden_gem_arena`** (label `gpu`): render the Sandbox's three scenes (30, 60 and 20 frames) and Gem Arena (240 frames) headless and compare them with [`tests/golden/`](../tests/golden/) using `ae_imgdiff`. Small differences between GPUs and drivers are expected, so each allows up to 0.5% of pixels to differ by more than 16/255. A real rendering bug changes far more. On failure it writes the render and a diff image (differences in red) to `build/<preset>/tests/`.
 
 CI runs everything on Linux, with lavapipe as the GPU, and the unit tests on Windows.
 

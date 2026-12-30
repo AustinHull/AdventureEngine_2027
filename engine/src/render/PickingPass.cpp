@@ -159,7 +159,7 @@ void PickingPass::record(VkCommandBuffer cmd, uint32_t frameIndex, VkExtent2D ex
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(cmd, 0, 1, &item.mesh->vertexBuffer.buffer, &offset);
         vkCmdBindIndexBuffer(cmd, item.mesh->indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(cmd, item.mesh->indexCount, 1, 0, 0, 0);
+        vkCmdDrawIndexed(cmd, item.indexCount != 0 ? item.indexCount : item.mesh->indexCount, 1, item.firstIndex, 0, 0);
     }
     vkCmdEndRendering(cmd);
 
